@@ -91,13 +91,13 @@ simple `i` symbol and shows the version, repository link and scrollable help.
 | `?` | About / help |
 | `q` / `Esc` | Close the panel |
 
-Form fields: `名称` (required), `命令` (required, multi-line rounded box where
-`Enter` inserts a newline), `说明`, `标签` (placed last). `Tab`/`↑↓` moves
+Form fields: `名称` (optional), `命令` (required, multi-line rounded box where
+`Enter` inserts a newline), `标签`, `备注` (placed last). `Tab`/`↑↓` moves
 between fields, `Ctrl+S` saves, `Esc` cancels, and the bottom row holds
 `取消` / `保存`.
 
 Detail pane: title (name), separator, then label-aligned fields `标签`,
-`更新`, `命令`, `说明`.
+`更新`, `命令`, `备注`.
 
 Version: `rex-snippets version`, `-V` or `--version` prints
 `rex-snippets <version>`.

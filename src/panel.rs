@@ -202,8 +202,8 @@ struct FormState {
 
 const F_NAME: usize = 0;
 const F_COMMAND: usize = 1;
-const F_DESC: usize = 2;
-const F_TAGS: usize = 3;
+const F_TAGS: usize = 2;
+const F_DESC: usize = 3;
 const FORM_FIELDS: usize = 4;
 
 impl FormState {
@@ -743,8 +743,11 @@ fn settings_select_options(
         S_LANGUAGE => {
             let options = vec![
                 ("auto".to_string(), crate::settings::t(lang, "自动", "Auto").to_string()),
-                ("zh-CN".to_string(), "简体中文".to_string()),
-                ("en-US".to_string(), "English".to_string()),
+                (
+                    "zh-CN".to_string(),
+                    crate::settings::t(lang, "简体中文", "Chinese (Simplified)").to_string(),
+                ),
+                ("en-US".to_string(), crate::settings::t(lang, "英文", "English").to_string()),
             ];
             let current = options
                 .iter()
@@ -754,8 +757,8 @@ fn settings_select_options(
         }
         S_CONFIRM => {
             let options = vec![
-                ("off".to_string(), "关 Off".to_string()),
-                ("on".to_string(), "开 On".to_string()),
+                ("off".to_string(), crate::settings::t(lang, "关", "Off").to_string()),
+                ("on".to_string(), crate::settings::t(lang, "开", "On").to_string()),
             ];
             let current = if state.confirm_delete { 1 } else { 0 };
             Some((options, current))
@@ -1338,7 +1341,7 @@ fn modal_block(title: &str, area: Rect) -> (Block<'static>, Rect) {
 }
 
 fn section_line(title: &str, _width: usize) -> Line<'static> {
-    Line::from(Span::styled(title.to_string(), theme::secondary()))
+    Line::from(Span::styled(title.to_string(), theme::muted()))
 }
 
 fn semantic_button_style(focused: bool, disabled: bool) -> Style {
@@ -2029,7 +2032,7 @@ fn detail_lines(app: &App, snippet: &Snippet, width: usize) -> Vec<Line<'static>
     }
     rows.push(("命令", "Command", snippet.command.clone(), false));
     if !snippet.description.is_empty() {
-        rows.push(("说明", "Notes", snippet.description.clone(), true));
+        rows.push(("备注", "Notes", snippet.description.clone(), true));
     }
 
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -2462,8 +2465,8 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let status_h = u16::from(form.error.is_some());
     let name_label = tr(app, "名称", "Name");
     let cmd_label = tr(app, "命令", "Command");
-    let desc_label = tr(app, "说明", "Notes");
     let tags_label = tr(app, "标签", "Tags");
+    let desc_label = tr(app, "备注", "Notes");
     let label_w = [name_label, cmd_label, desc_label, tags_label]
         .iter()
         .map(|s| UnicodeWidthStr::width(*s))
@@ -2591,18 +2594,18 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         theme::border(),
     )));
 
-    field_y.push((F_DESC, lines.len() as u16));
-    lines.push(field_line(
-        desc_label,
-        &form.description,
-        form.focus == F_DESC,
-        false,
-    ));
     field_y.push((F_TAGS, lines.len() as u16));
     lines.push(field_line(
         tags_label,
         &form.tags,
         form.focus == F_TAGS,
+        false,
+    ));
+    field_y.push((F_DESC, lines.len() as u16));
+    lines.push(field_line(
+        desc_label,
+        &form.description,
+        form.focus == F_DESC,
         false,
     ));
 
@@ -2754,7 +2757,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         if idx == S_OVERLAY_RATIO {
             lines.push(section_line(tr(app, "外观", "Appearance"), inner.width as usize));
         }
-        if idx == S_LANGUAGE {
+        if idx == S_CONFIRM {
             lines.push(section_line(tr(app, "行为", "Behavior"), inner.width as usize));
         }
         let focused = state.focus == idx;
