@@ -1,3 +1,4 @@
+use crate::platform::current;
 use std::env;
 use std::path::{Path, PathBuf};
 
@@ -22,11 +23,10 @@ fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
     if let Some(rest) = raw.strip_prefix("~/") {
         return home.join(rest);
     }
+    if let Some(rest) = raw.strip_prefix("~\\") {
+        return home.join(rest);
+    }
     PathBuf::from(raw)
-}
-
-fn uid() -> u32 {
-    unsafe { libc::getuid() }
 }
 
 impl Paths {
@@ -41,10 +41,34 @@ impl Paths {
                 .map(|(_, v)| v.clone())
                 .filter(|v| !v.trim().is_empty())
         };
+        #[cfg(target_os = "windows")]
+        let home = PathBuf::from(
+            get("HOME")
+                .or_else(|| get("USERPROFILE"))
+                .or_else(|| match (get("HOMEDRIVE"), get("HOMEPATH")) {
+                    (Some(drive), Some(path)) => Some(format!("{drive}{path}")),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "C:\\".to_string()),
+        );
+        #[cfg(not(target_os = "windows"))]
         let home = PathBuf::from(get("HOME").unwrap_or_else(|| "/".to_string()));
+
+        #[cfg(target_os = "windows")]
+        let xdg_config = get("XDG_CONFIG_HOME")
+            .or_else(|| get("APPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"));
+        #[cfg(target_os = "windows")]
+        let xdg_data = get("XDG_DATA_HOME")
+            .or_else(|| get("LOCALAPPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Local"));
+        #[cfg(not(target_os = "windows"))]
         let xdg_config = get("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"));
+        #[cfg(not(target_os = "windows"))]
         let xdg_data = get("XDG_DATA_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".local/share"));
@@ -73,11 +97,21 @@ impl Paths {
             .unwrap_or_else(|| rex_config_dir.join("init.lua"));
         let bin_path = get("REX_SNIPPETS_BIN")
             .map(|v| expand_tilde(&v, &home))
-            .unwrap_or_else(|| home.join(".local/bin/rex-snippets"));
-        let runtime_dir = match get("XDG_RUNTIME_DIR") {
-            Some(dir) => expand_tilde(&dir, &home).join("rex-snippets"),
-            None => PathBuf::from(format!("/tmp/rex-snippets-{}", uid())),
-        };
+            .unwrap_or_else(|| {
+                #[cfg(target_os = "windows")]
+                {
+                    xdg_data
+                        .join("Programs")
+                        .join("rex-snippets")
+                        .join("rex-snippets.exe")
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    home.join(".local/bin/rex-snippets")
+                }
+            });
+        let xdg_runtime = get("XDG_RUNTIME_DIR").map(|v| expand_tilde(&v, &home));
+        let runtime_dir = current().runtime_dir(xdg_runtime.as_deref(), &home);
 
         Self {
             home,
@@ -94,7 +128,7 @@ impl Paths {
     }
 
     pub fn ensure_data_dir(&self) -> std::io::Result<()> {
-        ensure_private_dir(&self.data_dir)
+        current().fs().ensure_private_dir(&self.data_dir)
     }
 
     pub fn expand_home(&self, raw: &str) -> PathBuf {
@@ -102,26 +136,11 @@ impl Paths {
     }
 }
 
-pub fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path)?;
-    let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("not a real directory: {}", path.display()),
-        ));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn resolves_default_paths() {
         let vars = vec![
@@ -131,7 +150,10 @@ mod tests {
         ];
         let p = Paths::resolve(&vars);
         assert_eq!(p.code_dir, PathBuf::from("/home/u/.config/rex/rex-snippets"));
-        assert_eq!(p.snippets_file, PathBuf::from("/data/rex-snippets/snippets.json"));
+        assert_eq!(
+            p.snippets_file,
+            PathBuf::from("/data/rex-snippets/snippets.json")
+        );
         assert_eq!(p.runtime_dir, PathBuf::from("/run/u/rex-snippets"));
         assert_eq!(p.bin_path, PathBuf::from("/home/u/.local/bin/rex-snippets"));
     }
@@ -144,6 +166,9 @@ mod tests {
         ];
         let p = Paths::resolve(&vars);
         assert_eq!(p.data_dir, PathBuf::from("/home/u/snipdata"));
-        assert_eq!(p.snippets_file, PathBuf::from("/home/u/snipdata/snippets.json"));
+        assert_eq!(
+            p.snippets_file,
+            PathBuf::from("/home/u/snipdata/snippets.json")
+        );
     }
 }

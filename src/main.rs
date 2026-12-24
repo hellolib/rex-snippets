@@ -8,7 +8,6 @@
 use rex_snippets::bridge_helper::run_bridge_helper;
 use rex_snippets::paths::Paths;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,7 +26,9 @@ rex-snippets version\n"
 
 fn probe_bridge(socket: &str) -> i32 {
     let result = (|| -> Result<(), String> {
-        let mut stream = UnixStream::connect(Path::new(socket))
+        let mut stream = rex_snippets::platform::current()
+            .ipc()
+            .connect(Path::new(socket))
             .map_err(|e| format!("connect failed: {e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));

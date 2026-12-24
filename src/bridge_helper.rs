@@ -1,16 +1,17 @@
-//! Socket helper process for the rex-snippets bridge (unix only).
+//! Socket helper process for the rex-snippets bridge.
 //!
 //! The Lua bridge (`rex do lua/bridge.lua`) starts this helper as a child with
-//! piped stdio. Clients (the panel TUI) connect over the unix socket; the
-//! helper forwards each JSON request line to the Lua bridge's stdin and
-//! routes responses (matched by rewritten id) back to the requesting client.
+//! piped stdio. Clients (the panel TUI) connect over a local IPC endpoint (Unix
+//! socket or Windows named pipe); the helper forwards each JSON request line to
+//! the Lua bridge's stdin and routes responses (matched by rewritten id) back to
+//! the requesting client.
 
+use crate::platform::current;
+use crate::platform::traits::IpcStream;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +28,22 @@ struct PendingRequest {
 }
 
 fn pid_path_for(socket_path: &str) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(name) = socket_path.strip_prefix(r"\\.\pipe\") {
+            let sanitized: String = name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            return std::env::temp_dir().join(format!("rex-snippets-{sanitized}.pid"));
+        }
+    }
     PathBuf::from(format!("{socket_path}.pid"))
 }
 
@@ -38,56 +55,6 @@ pub fn run_bridge_helper(socket_path: &str) -> i32 {
             1
         }
     }
-}
-
-fn prepare_runtime_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("create {} failed: {e}", dir.display()))?;
-    let meta = std::fs::symlink_metadata(dir)
-        .map_err(|e| format!("inspect {} failed: {e}", dir.display()))?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(format!("runtime path is not a directory: {}", dir.display()));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("chmod {} failed: {e}", dir.display()))?;
-    }
-    Ok(())
-}
-
-fn bind_listener(socket: &Path) -> std::io::Result<UnixListener> {
-    match std::fs::symlink_metadata(socket) {
-        Ok(meta) => {
-            if !meta.file_type().is_socket() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("socket path exists and is not a socket: {}", socket.display()),
-                ));
-            }
-            if UnixStream::connect(socket).is_ok() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AddrInUse,
-                    format!("bridge is already running at {}", socket.display()),
-                ));
-            }
-            std::fs::remove_file(socket).map_err(|e| {
-                std::io::Error::new(e.kind(), format!("remove stale socket failed: {e}"))
-            })?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(std::io::Error::new(
-                e.kind(),
-                format!("inspect {} failed: {e}", socket.display()),
-            ))
-        }
-    }
-    let listener = UnixListener::bind(socket)
-        .map_err(|e| std::io::Error::new(e.kind(), format!("bind {} failed: {e}", socket.display())))?;
-    if let Err(e) = std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600)) {
-        let _ = std::fs::remove_file(socket);
-        return Err(std::io::Error::new(e.kind(), format!("chmod failed: {e}")));
-    }
-    Ok(listener)
 }
 
 fn periodic_flusher(pending: Arc<Mutex<HashMap<String, PendingRequest>>>) {
@@ -116,14 +83,15 @@ fn periodic_flusher(pending: Arc<Mutex<HashMap<String, PendingRequest>>>) {
 
 fn helper_loop(socket_path: &str) -> Result<(), String> {
     let path = PathBuf::from(socket_path);
+    let ipc = current().ipc();
     if let Some(parent) = path.parent() {
-        prepare_runtime_dir(parent)?;
+        ipc.prepare_runtime_dir(parent)?;
     }
-    let listener = bind_listener(&path).map_err(|e| e.to_string())?;
+    let listener = ipc.bind_listener(&path).map_err(|e| e.to_string())?;
     let pid_path = pid_path_for(socket_path);
-    let _ = std::fs::remove_file(&pid_path);
-    let _ = std::fs::write(&pid_path, format!("{}\n", std::process::id()));
-    let _ = std::fs::set_permissions(&pid_path, std::fs::Permissions::from_mode(0o600));
+    let fs = current().fs();
+    let _ = fs.remove_file(&pid_path);
+    let _ = fs.write_atomic(&pid_path, format!("{}\n", std::process::id()).as_bytes(), 0o600);
 
     let pending: Arc<Mutex<HashMap<String, PendingRequest>>> = Arc::new(Mutex::new(HashMap::new()));
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
@@ -162,9 +130,10 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
     });
 
     listener
-        .set_nonblocking(true)
+        .set_nonblocking_listener(true)
         .map_err(|e| format!("set_nonblocking failed: {e}"))?;
     let mut next_client: u64 = 1;
+    #[cfg(not(target_os = "windows"))]
     let cleanup_socket = path.clone();
 
     std::thread::spawn({
@@ -176,9 +145,10 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
         if reader_handle.is_finished() {
             break;
         }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                let _ = stream.set_nonblocking(false);
+        match listener.accept_stream() {
+            Ok(stream) => {
+                let _ = stream.set_read_timeout(None);
+                let _ = stream.set_write_timeout(None);
                 let client_id = next_client;
                 next_client += 1;
                 let pending = pending.clone();
@@ -189,24 +159,26 @@ fn helper_loop(socket_path: &str) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(15));
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&cleanup_socket);
-                let _ = std::fs::remove_file(&pid_path);
+                #[cfg(not(target_os = "windows"))]
+                let _ = fs.remove_file(&cleanup_socket);
+                let _ = fs.remove_file(&pid_path);
                 return Err(format!("accept failed: {e}"));
             }
         }
     }
-    let _ = std::fs::remove_file(&cleanup_socket);
-    let _ = std::fs::remove_file(&pid_path);
+    #[cfg(not(target_os = "windows"))]
+    let _ = fs.remove_file(&cleanup_socket);
+    let _ = fs.remove_file(&pid_path);
     Ok(())
 }
 
 fn handle_client(
-    stream: UnixStream,
+    stream: Box<dyn IpcStream>,
     client_id: u64,
     pending: Arc<Mutex<HashMap<String, PendingRequest>>>,
     stdout: Arc<Mutex<std::io::Stdout>>,
 ) {
-    let write_stream = match stream.try_clone() {
+    let write_stream = match stream.clone_stream() {
         Ok(s) => s,
         Err(_) => return,
     };
@@ -280,6 +252,7 @@ fn handle_client(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn pid_path_appends_suffix() {
         assert_eq!(
@@ -293,7 +266,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("x.sock");
         std::fs::write(&sock, "x").unwrap();
-        let err = bind_listener(&sock).err().unwrap();
+        let err = current().ipc().bind_listener(&sock).err().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
 }

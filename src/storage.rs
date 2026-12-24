@@ -1,67 +1,25 @@
 use crate::model::{SettingsFile, SnippetsFile, DATA_VERSION};
 use crate::paths::Paths;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
+use crate::platform::current;
+use crate::platform::traits::FileLock;
 use std::path::Path;
+use std::time::Duration;
 
 pub struct FileLockGuard {
-    _file: File,
+    _lock: Box<dyn FileLock>,
 }
 
 impl FileLockGuard {
     pub fn acquire(lock_path: &Path) -> std::io::Result<Self> {
-        if let Some(parent) = lock_path.parent() {
-            crate::paths::ensure_private_dir(parent)?;
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(lock_path)?;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-        // Blocking flock: snack-size critical section, contention is rare.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(Self { _file: file })
-    }
-}
-
-impl Drop for FileLockGuard {
-    fn drop(&mut self) {
-        unsafe {
-            libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
-        }
+        let lock = current()
+            .fs()
+            .lock_exclusive(lock_path, Duration::from_secs(3))?;
+        Ok(Self { _lock: lock })
     }
 }
 
 pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    crate::paths::ensure_private_dir(parent)?;
-    let tmp = path.with_file_name(format!(
-        ".{}.tmp-{}-{}",
-        path.file_name().and_then(|s| s.to_str()).unwrap_or("file"),
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp)?;
-    let result = (|| -> std::io::Result<()> {
-        file.write_all(data)?;
-        file.sync_all()?;
-        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
-        drop(file);
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    current().fs().write_atomic(path, data, mode)
 }
 
 pub fn json_atomic_write<T: serde::Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -71,8 +29,8 @@ pub fn json_atomic_write<T: serde::Serialize>(path: &Path, value: &T) -> Result<
 }
 
 pub fn load_snippets(paths: &Paths) -> Result<SnippetsFile, String> {
-    match std::fs::read_to_string(&paths.snippets_file) {
-        Ok(text) if !text.trim().is_empty() => {
+    match current().fs().read_to_string_if_exists(&paths.snippets_file) {
+        Ok(Some(text)) if !text.trim().is_empty() => {
             let mut file: SnippetsFile = serde_json::from_str(&text)
                 .map_err(|e| format!("parse {} failed: {e}", paths.snippets_file.display()))?;
             if file.version == 0 {
@@ -81,7 +39,6 @@ pub fn load_snippets(paths: &Paths) -> Result<SnippetsFile, String> {
             Ok(file)
         }
         Ok(_) => Ok(SnippetsFile::default()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SnippetsFile::default()),
         Err(e) => Err(format!("read {} failed: {e}", paths.snippets_file.display())),
     }
 }
@@ -110,11 +67,10 @@ pub fn update_snippets<T>(
 }
 
 pub fn load_settings(paths: &Paths) -> Result<SettingsFile, String> {
-    match std::fs::read_to_string(&paths.settings_file) {
-        Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text)
+    match current().fs().read_to_string_if_exists(&paths.settings_file) {
+        Ok(Some(text)) if !text.trim().is_empty() => serde_json::from_str(&text)
             .map_err(|e| format!("parse {} failed: {e}", paths.settings_file.display())),
         Ok(_) => Ok(SettingsFile::default()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SettingsFile::default()),
         Err(e) => Err(format!("read {} failed: {e}", paths.settings_file.display())),
     }
 }
@@ -162,12 +118,16 @@ mod tests {
         save_snippets(&paths, &file).unwrap();
         let loaded = load_snippets(&paths).unwrap();
         assert_eq!(loaded.snippets, vec![s]);
-        let mode = std::fs::metadata(&paths.snippets_file)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&paths.snippets_file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         let names: Vec<String> = std::fs::read_dir(&paths.data_dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

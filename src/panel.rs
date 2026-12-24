@@ -30,7 +30,6 @@ use ratatui::widgets::{
 };
 use ratatui::{Frame, Terminal};
 use std::io::{self, BufRead, BufReader, IsTerminal, Write};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -41,7 +40,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 struct BridgeClient {
     socket: PathBuf,
-    reader: Option<BufReader<UnixStream>>,
+    reader: Option<BufReader<Box<dyn crate::platform::traits::IpcStream>>>,
     next_id: u64,
 }
 
@@ -57,7 +56,7 @@ impl BridgeClient {
     fn connect(&mut self) -> Result<(), String> {
         let mut last_err = String::new();
         for attempt in 0..20 {
-            match UnixStream::connect(&self.socket) {
+            match crate::platform::current().ipc().connect(&self.socket) {
                 Ok(stream) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -2237,16 +2236,7 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
 const REPO_URL: &str = "https://github.com/hellolib/rex-snippets";
 
 fn open_repo_url() {
-    #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open")
-        .arg(REPO_URL)
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(REPO_URL).spawn();
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", REPO_URL])
-        .spawn();
+    let _ = crate::platform::current().urls().open(REPO_URL);
 }
 
 fn about_panel_block(title: String) -> Block<'static> {
@@ -2872,18 +2862,12 @@ impl Drop for TermGuard {
     }
 }
 
-static SHUTDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-extern "C" fn on_signal(_sig: libc::c_int) {
-    SHUTDOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+fn install_signal_handlers() {
+    crate::platform::current().signals().install_shutdown_handlers();
 }
 
-fn install_signal_handlers() {
-    unsafe {
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(sig, on_signal as *const () as libc::sighandler_t);
-        }
-    }
+fn shutdown_requested() -> bool {
+    crate::platform::current().signals().shutdown_requested()
 }
 
 /// Restore the terminal without relying on `TermGuard` (panic path).
@@ -2939,7 +2923,7 @@ pub fn run_panel(socket: &str) -> i32 {
     let mut last_cursor_tick = Instant::now();
     let mut was_cursor_busy = false;
     let res = loop {
-        if SHUTDOWN.load(std::sync::atomic::Ordering::SeqCst) || app.quit {
+        if shutdown_requested() || app.quit {
             break Ok(());
         }
         // Blink the cursor in the search field and in modal text fields.
@@ -3138,7 +3122,6 @@ mod tests {
     #[test]
     fn reset_button_restores_defaults_and_save_writes_them() {
         use std::io::{BufRead, BufReader, Write};
-        use std::os::unix::net::UnixListener;
         let dir = tempfile::tempdir().unwrap();
         let vars = vec![
             ("HOME".to_string(), dir.path().to_string_lossy().into_owned()),
@@ -3159,11 +3142,12 @@ mod tests {
         .unwrap();
         // Fake bridge so save_settings can rebuild the panel (switch_layout).
         let sock = dir.path().join("bridge.sock");
-        let listener = UnixListener::bind(&sock).unwrap();
+        let listener = crate::platform::current().ipc().bind_listener(&sock).unwrap();
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { break };
-                let Ok(cloned) = stream.try_clone() else { continue };
+            loop {
+                let Ok(stream) = listener.accept_stream() else { break };
+                let Ok(cloned) = stream.clone_stream() else { continue };
+                let mut stream = stream;
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(cloned);
                     let mut line = String::new();
