@@ -12,8 +12,6 @@ pub struct Snippet {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
-    pub uses: u64,
-    #[serde(default)]
     pub created_at: String,
     #[serde(default)]
     pub updated_at: String,
@@ -55,7 +53,6 @@ impl Snippet {
             command: command.to_string(),
             tags,
             description: description.to_string(),
-            uses: 0,
             created_at: now.clone(),
             updated_at: now,
         }

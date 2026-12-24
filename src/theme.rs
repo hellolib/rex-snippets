@@ -44,34 +44,8 @@ pub fn form_focus() -> Style {
     Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
 }
 
-pub fn button(focused: bool, disabled: bool) -> Style {
-    if disabled {
-        muted()
-    } else if focused {
-        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-    } else {
-        Style::default().fg(Color::Gray)
-    }
-}
-
-pub fn button_label(focused: bool, disabled: bool) -> Style {
-    if disabled {
-        muted()
-    } else {
-        button(focused, disabled).add_modifier(Modifier::UNDERLINED)
-    }
-}
-
-pub fn warning() -> Style {
-    Style::default().fg(Color::Yellow)
-}
-
 pub fn error() -> Style {
     Style::default().fg(Color::Red)
-}
-
-pub fn success() -> Style {
-    Style::default().fg(Color::Green)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

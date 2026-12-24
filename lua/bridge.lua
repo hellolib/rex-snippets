@@ -19,7 +19,6 @@ local home = arg("home", os.getenv("TMPDIR") or "/tmp")
 local anchor_id = arg("anchor_id", "")
 local setup_json = arg("setup_json", "{}")
 local panel_block_id = ""
-local pending_close_ticks = nil
 local pending_close = nil
 local IS_WINDOWS = package.config:sub(1, 1) == "\\"
 local closing = false
@@ -180,10 +179,9 @@ local function send_to_terminal(command, submit)
   if ok == nil then
     return nil, "err.input_failed", { error = tostring(err or "") }
   end
-  if panel and pending_close_ticks == nil then
+  if panel and pending_close == nil then
     -- Close the panel layer after the panel itself has had a chance to exit.
-    pending_close_ticks = 2
-    pending_close = panel
+    pending_close = { info = panel, ticks = 2 }
   end
   return {
     block_id = block.block_id,
@@ -231,10 +229,25 @@ function actions.switch_layout(params)
   end
   panel_block_id = created.block_ids[1]
   if old then
-    pending_close = old
-    pending_close_ticks = 1
+    -- Let the old panel receive this response before closing its block.
+    pending_close = { info = old, ticks = 1 }
   end
   return { ok = true, layout = "overlay", panel_block_id = panel_block_id }
+end
+
+function actions.close_panel()
+  local view = get_view()
+  local info = find_panel(view)
+  if info then
+    close_panel_info(info)
+  end
+  closing = true
+  return { ok = true }
+end
+
+function actions.shutdown()
+  closing = true
+  return { ok = true }
 end
 
 function actions.ping()
@@ -367,12 +380,11 @@ local function tick()
       return
     end
   end
-  if pending_close_ticks then
-    pending_close_ticks = pending_close_ticks - 1
-    if pending_close_ticks <= 0 then
-      local info = pending_close
+  if pending_close then
+    pending_close.ticks = pending_close.ticks - 1
+    if pending_close.ticks <= 0 then
+      local info = pending_close.info
       pending_close = nil
-      pending_close_ticks = nil
       close_panel_info(info)
     end
   end

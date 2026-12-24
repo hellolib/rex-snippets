@@ -3,7 +3,7 @@
 //!   bridge-helper <path>    socket helper for the Lua bridge
 //!   probe-bridge <socket>   check whether a bridge is alive
 //!   init / uninit [--purge] install/uninstall data dir and init.lua marker
-//!   version
+//!   version | -V | --version
 
 use rex_snippets::bridge_helper::run_bridge_helper;
 use rex_snippets::paths::Paths;
@@ -156,7 +156,7 @@ fn main() {
         },
         Some("init") => init(),
         Some("uninit") => uninit(args.iter().any(|a| a == "--purge")),
-        Some("version") | Some("--version") | Some("-v") => {
+        Some("version") | Some("-V") | Some("--version") => {
             println!("rex-snippets {VERSION}");
             0
         }
