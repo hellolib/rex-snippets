@@ -1,0 +1,29 @@
+[package]
+name = "rex-snippets"
+version = "0.1.0"
+edition = "2021"
+description = "Snippet manager panel plugin for Rex"
+license = "MIT"
+
+[lib]
+name = "rex_snippets"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rex-snippets"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting"] }
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+crossterm = "0.28"
+unicode-width = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

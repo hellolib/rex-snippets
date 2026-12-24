@@ -1,0 +1,440 @@
+-- rex-snippets: snippet manager plugin for Rex (Lua entry point).
+--
+-- Usage in ~/.config/rex/init.lua:
+--   require("rex-snippets").setup{}
+--
+-- setup options:
+--   key             shortcut to toggle the panel (default "ctrl+alt+i")
+--   overlay_ratio   overlay width/height ratio (default 0.70)
+--   language        "auto" | "zh-CN" | "en-US" (default "auto")
+--   bin             path to the rex-snippets binary (default: $REX_SNIPPETS_BIN or
+--                   ~/.local/bin/rex-snippets)
+
+local M = {}
+
+local active_opts = {}
+local PANEL_LABEL = "rex-snippets"
+local IS_WINDOWS = package.config:sub(1, 1) == "\\"
+local PATH_SEP = IS_WINDOWS and "\\" or "/"
+
+local function run_capture(argv)
+  local ok, h = pcall(rex.exec.start, argv)
+  if not ok or not h then
+    return nil
+  end
+  local wok, r = pcall(function()
+    return h:wait()
+  end)
+  if not wok or type(r) ~= "table" then
+    return nil
+  end
+  return r
+end
+
+local function trim(s)
+  if type(s) ~= "string" then
+    return ""
+  end
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function getenv(name)
+  local ok, value = pcall(function()
+    return os.getenv(name)
+  end)
+  if ok and type(value) == "string" and value ~= "" then
+    return value
+  end
+  return nil
+end
+
+local function expand_home(path)
+  if type(path) ~= "string" then
+    return path
+  end
+  local home = getenv("HOME") or getenv("USERPROFILE") or ""
+  if path == "~" then
+    return home
+  end
+  if path:sub(1, 2) == "~/" or path:sub(1, 2) == "~\\" then
+    return home .. path:sub(2)
+  end
+  return path
+end
+
+local function home_dir()
+  return getenv("HOME") or getenv("USERPROFILE") or "/tmp"
+end
+
+local function current_uid()
+  local uid = getenv("UID") or ""
+  if uid == "" and not IS_WINDOWS then
+    local r = run_capture({ "id", "-u" })
+    if r and r.ok and type(r.stdout) == "string" then
+      uid = trim(r.stdout)
+    end
+  end
+  if uid == "" then
+    uid = IS_WINDOWS and (getenv("USERNAME") or "0") or "0"
+  end
+  return uid
+end
+
+local function default_bin_path()
+  return home_dir() .. PATH_SEP .. ".local" .. PATH_SEP .. "bin" .. PATH_SEP .. (IS_WINDOWS and "rex-snippets.exe" or "rex-snippets")
+end
+
+local function default_code_dir()
+  local rex_config = getenv("REX_CONFIG")
+  if rex_config then
+    if rex_config:lower():match("%.lua$") then
+      return rex_config:gsub("[\\/][^\\/]+$", "") .. PATH_SEP .. "rex-snippets"
+    end
+    return rex_config .. PATH_SEP .. "rex-snippets"
+  end
+  local cfg = getenv("XDG_CONFIG_HOME") or (home_dir() .. "/.config")
+  return cfg .. "/rex/rex-snippets"
+end
+
+local function data_dir()
+  local override = getenv("REX_SNIPPETS_DATA_DIR")
+  if override then
+    return expand_home(override)
+  end
+  local xdg = getenv("XDG_DATA_HOME")
+  if xdg then
+    return expand_home(xdg) .. "/rex-snippets"
+  end
+  return home_dir() .. "/.local/share/rex-snippets"
+end
+
+local function runtime_dir()
+  if IS_WINDOWS then
+    return home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Local" .. PATH_SEP .. "Temp" .. PATH_SEP .. "rex-snippets"
+  end
+  local xdg = getenv("XDG_RUNTIME_DIR")
+  if xdg then
+    return expand_home(xdg) .. "/rex-snippets"
+  end
+  return "/tmp/rex-snippets-" .. current_uid()
+end
+
+local function code_dir()
+  local ok, info = pcall(function()
+    return debug and debug.getinfo and debug.getinfo(1, "S") or nil
+  end)
+  local source = ok and info and info.source or ""
+  local path = source:match("^@(.*)$") or source
+  if path:find("[\\/]") then
+    return path:match("^(.*)[\\/][^\\/]+$") or "."
+  end
+  if active_opts.code_dir then
+    return active_opts.code_dir
+  end
+  return default_code_dir()
+end
+
+local function command_exists(name)
+  if IS_WINDOWS then
+    local r = run_capture({ "where", name })
+    if r and r.ok and type(r.stdout) == "string" then
+      return trim(r.stdout:match("[^\r\n]+") or "")
+    end
+    return nil
+  end
+  local r = run_capture({ "sh", "-c", "command -v " .. name .. " 2>/dev/null" })
+  if r and type(r.stdout) == "string" and r.stdout ~= "" then
+    return trim(r.stdout)
+  end
+  return nil
+end
+
+local function rex_bin()
+  local override = active_opts.rex_bin or getenv("REX_BIN")
+  if override and override ~= "" then
+    return override
+  end
+  local found = command_exists(IS_WINDOWS and "rex.exe" or "rex")
+  if found and found ~= "" then
+    return found
+  end
+  local candidates = {
+    home_dir() .. "/.local/bin/rex",
+    "/usr/local/bin/rex",
+    "/opt/homebrew/bin/rex",
+    "/usr/bin/rex",
+  }
+  for _, candidate in ipairs(candidates) do
+    local f = io.open(candidate, "r")
+    if f then
+      f:close()
+      return candidate
+    end
+  end
+  return IS_WINDOWS and "rex.exe" or "rex"
+end
+
+local function plugin_bin(opts)
+  local candidate = opts and opts.bin
+  if not candidate or candidate == "" then
+    candidate = getenv("REX_SNIPPETS_BIN")
+  end
+  if not candidate or candidate == "" then
+    return default_bin_path()
+  end
+  return expand_home(candidate)
+end
+
+local function read_json_file(path)
+  local f = io.open(path, "r")
+  if not f then
+    return {}
+  end
+  local content = f:read("*a")
+  f:close()
+  if not content or content == "" then
+    return {}
+  end
+  local ok, decoded = pcall(rex.json.decode, content)
+  if ok and type(decoded) == "table" then
+    return decoded
+  end
+  return {}
+end
+
+local function clamp_ratio(value, default)
+  local ratio = tonumber(value) or default
+  if ratio < 0.05 then
+    ratio = 0.05
+  end
+  if ratio > 0.9 then
+    ratio = 0.9
+  end
+  return ratio
+end
+
+local function effective_overlay_ratio(opts)
+  local file_patch = read_json_file(data_dir() .. "/settings.json")
+  local overlay_ratio = 0.70
+  if opts.overlay_ratio ~= nil then
+    overlay_ratio = clamp_ratio(opts.overlay_ratio, 0.70)
+  end
+  if file_patch.overlay_ratio ~= nil then
+    overlay_ratio = clamp_ratio(file_patch.overlay_ratio, 0.70)
+  end
+  return overlay_ratio
+end
+
+local function overlay_bounds(ratio)
+  local off = (1 - ratio) / 2
+  return { off, off, ratio, ratio }
+end
+
+local function server_endpoint()
+  local status = rex.call("server.status", {})
+  if type(status) ~= "table" or type(status.listeners) ~= "table" then
+    return ""
+  end
+  local fallback
+  local pipe_fallback
+  local tcp_fallback
+  for _, listener in ipairs(status.listeners) do
+    local ep = listener.endpoint
+    if type(ep) == "string" and ep:match("^unix://") then
+      if listener.primary then
+        return ep
+      end
+      fallback = fallback or ep
+    elseif type(ep) == "string" and ep:match("^npipe://") then
+      if listener.primary then
+        return ep
+      end
+      pipe_fallback = pipe_fallback or ep
+    elseif type(ep) == "string" and ep:match("^tcp://127%.0%.0%.1:") then
+      if listener.primary then
+        return ep
+      end
+      tcp_fallback = tcp_fallback or ep
+    end
+  end
+  return fallback or pipe_fallback or tcp_fallback or ""
+end
+
+local function sanitize_name(s)
+  return (tostring(s):gsub("[^%w]", "-"))
+end
+
+local function socket_path(session_id, window_id)
+  local scope = sanitize_name(session_id)
+  if window_id and window_id ~= "" then
+    scope = scope .. "-" .. sanitize_name(window_id)
+  end
+  if IS_WINDOWS then
+    return "\\\\.\\pipe\\rex-snippets-" .. sanitize_name(current_uid()) .. "-" .. scope
+  end
+  return runtime_dir() .. "/" .. sanitize_name(current_uid()) .. "-" .. scope .. ".sock"
+end
+
+local function find_panel(session_id, window_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  if type(view) ~= "table" then
+    return nil
+  end
+  for _, window in ipairs(view.windows or {}) do
+    if not window_id or window_id == "" or window.window_id == window_id then
+      for _, layer in ipairs(window.layers or {}) do
+        for _, block in ipairs(layer.blocks or {}) do
+          if block.label == PANEL_LABEL and block.creator_name == "com.superlogical.terminal" then
+            return {
+              block_id = block.block_id,
+              layer_id = layer.layer_id,
+              window_id = window.window_id,
+              kind = layer.kind,
+            }
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+local function close_panel(session_id, panel)
+  if not panel then
+    return false
+  end
+  if panel.kind == "floating" and panel.layer_id then
+    local ok = rex.call("session.close_layer", {
+      session_id = session_id,
+      layer_id = panel.layer_id,
+    })
+    return ok ~= nil
+  end
+  local ok = rex.call("block.close", {
+    session_id = session_id,
+    block_id = panel.block_id,
+  })
+  return ok ~= nil
+end
+
+local function panel_layout_node(opts, setup_json, sock)
+  local bin = plugin_bin(opts)
+  return rex.layout.block{
+    flavor = "com.superlogical.terminal.shell",
+    label = PANEL_LABEL,
+    options = {
+      cwd = home_dir(),
+      command = { bin, "panel", "--socket", sock },
+      env = {
+        REX_SNIPPETS_SETUP = setup_json,
+      },
+    },
+  }
+end
+
+local function probe_bridge(bin, sock)
+  local r = run_capture({ bin, "probe-bridge", sock })
+  return r ~= nil and r.ok == true
+end
+
+local function ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json)
+  local bin = plugin_bin(opts)
+  if probe_bridge(bin, sock) then
+    return true
+  end
+  local endpoint = server_endpoint()
+  if endpoint == "" then
+    rex.log("rex-snippets: no local server endpoint found")
+    return false
+  end
+  local args = {
+    sock = sock,
+    session_id = session_id,
+    window_id = window_id or "",
+    client_id = tostring(ctx and ctx.client_id or ""),
+    anchor_id = tostring(ctx and ctx.block_id or ""),
+    panel_bin = bin,
+    setup_json = setup_json,
+    home = home_dir(),
+    code_dir = code_dir(),
+  }
+  local argv = {
+    rex_bin(),
+    "-S", endpoint,
+    "do",
+    code_dir() .. PATH_SEP .. "bridge.lua",
+    "--session", session_id,
+    "--args", rex.json.encode(args),
+  }
+  local ok, started = pcall(function()
+    return rex.exec.start(argv, { detach = true, cwd = home_dir() })
+  end)
+  if not ok or not started then
+    rex.log("rex-snippets: failed to start bridge: " .. tostring(started))
+    return false
+  end
+  return true
+end
+
+function M.open_panel(ctx, opts)
+  opts = opts or active_opts or {}
+  local session_id = ctx and ctx.session_id
+  if not session_id or session_id == "" then
+    rex.log("rex-snippets: no current session")
+    return false
+  end
+  local window_id = ctx and ctx.window_id or ""
+  local existing = find_panel(session_id, window_id)
+  if existing then
+    close_panel(session_id, existing)
+    return true
+  end
+  local sock = socket_path(session_id, window_id)
+  local setup_json = rex.json.encode({
+    overlay_ratio = opts.overlay_ratio,
+  })
+  if not ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json) then
+    return false
+  end
+  if find_panel(session_id, window_id) then
+    return true
+  end
+  local overlay_ratio = effective_overlay_ratio(opts)
+  local layout = panel_layout_node(opts, setup_json, sock)
+  local created, err = rex.call("session.new_layer", {
+    session_id = session_id,
+    bounds = overlay_bounds(overlay_ratio),
+    focus = true,
+    layout = layout,
+  })
+  if not created then
+    rex.log("rex-snippets: failed to open panel: " .. tostring(err))
+    return false
+  end
+  return true
+end
+
+function M.setup(opts)
+  opts = opts or {}
+  active_opts = opts
+  local key = opts.key
+  if key == nil then
+    key = "ctrl+alt+i"
+  end
+  rex.action{
+    name = "rex_snippets_open",
+    title = "Snippets: Open Manager",
+    description = "Open the rex-snippets snippet manager panel",
+    category = "rex-snippets",
+    keywords = "snippet, snippets, command, manager, rex-snippets",
+    run = function(ctx)
+      return M.open_panel(ctx, active_opts)
+    end,
+  }
+  if key ~= false and key ~= "" then
+    rex.bind(key, "rex_snippets_open")
+  end
+  return M
+end
+
+return M
