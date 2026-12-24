@@ -1,24 +1,33 @@
 <p align="center">
+  <img src="assets/logo/rex-snippets-wordmark.png" alt="rex-snippets" width="560">
+</p>
+
+<p align="center">
   <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
 </p>
 
-# rex-snippets
-
-Snippet manager plugin for [Rex](https://superlogical.com/rex/).
-
-A persistent floating overlay panel to store, search, insert and run reusable
-commands. Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
+Snippet manager plugin for [Rex](https://superlogical.com/rex/). It adds a
+floating overlay panel for saving reusable commands, with search, create /
+edit / delete, insert into the focused terminal and run immediately.
+Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
 ## Features
 
-- Floating overlay panel (`ctrl+alt+i` to toggle)
-- Search across name / tags / command / notes
-- Create, edit, delete snippets with confirmation
-- Insert into the focused terminal without pressing Enter, or run immediately
-- Hover or select a row to reveal actions (insert / run / edit / delete)
-- Settings: overlay ratio, language, delete confirmation
-- Mouse and keyboard support, matching the rex-ssh panel interaction model
-- Plain JSON storage at `~/.local/share/rex-snippets/snippets.json`
+- Floating overlay panel (`ctrl+alt+i` to toggle); always a centered overlay
+- Search across name, tags, command and notes (`/`, `Ctrl+U` clears)
+- Create, edit and delete snippets with validation and delete confirmation
+- Multi-line command editor in the form (`Enter` inserts a newline)
+- Insert the command into the focused terminal without pressing Enter (`Enter`)
+  or run it immediately (`Ctrl+R`)
+- Row actions on the selected or hovered row: `↵ 插入`, `⏵ 运行`, `✎ 编辑`,
+  `× 删除`; double-click a row to insert
+- Tags shown after the name as muted `#tag` labels in the list and detail
+- Settings: overlay ratio (0.05–0.90), language, confirm before delete
+- About dialog (`?` or the bottom-right `i`): version, GitHub repository link
+  and scrollable usage help
+- Mouse and keyboard support (click, hover, wheel, `PgUp`/`PgDn`, modals)
+- Bilingual UI (`en-US` / `zh-CN`), plain JSON storage at
+  `~/.local/share/rex-snippets/snippets.json`
 
 ## Requirements
 
@@ -26,6 +35,8 @@ commands. Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 - Rust toolchain when building from source
 
 ## Install
+
+From a checkout:
 
 ```sh
 ./install.sh --from-source
@@ -38,41 +49,66 @@ the Rex config.
 
 ## Configuration
 
+Default shortcut is `ctrl+alt+i` on Linux. Overrides in
+`~/.config/rex/init.lua`:
+
 ```lua
 require("rex-snippets").setup{
   key = "ctrl+alt+i",     -- toggle shortcut (false to disable)
   overlay_ratio = 0.70,   -- panel width/height share of the window
-  language = "auto",      -- "auto" | "zh-CN" | "en-US"
+  language = "auto",      -- "auto", "zh-CN", or "en-US"
 }
 ```
 
 Settings changed in the panel are written to
-`~/.local/share/rex-snippets/settings.json` and override `setup{}`.
+`~/.local/share/rex-snippets/settings.json` and override `setup{}`
+(priority: defaults < `setup{}` < `settings.json`).
+
+Environment overrides: `REX_CONFIG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`REX_SNIPPETS_CODE_DIR`, `REX_SNIPPETS_DATA_DIR`, `REX_SNIPPETS_INIT_LUA`,
+`REX_SNIPPETS_BIN`, `REX_SNIPPETS_LANG`.
+
+Icons: the panel uses text-only Unicode symbols (`↵`, `⏵`, `✎`, `×`, `⌕`,
+`⚙`, `i`, `+`) and never requires a Nerd Font or color emoji font.
 
 ## Usage
 
+Open the panel with `ctrl+alt+i` or the `rex_snippets_open` action. Header
+buttons: New (`+`), Settings and Search; buttons show labels on wide panels and
+collapse to icons on narrow panels. The About button at the bottom-right uses a
+simple `i` symbol and shows the version, repository link and scrollable help.
+
 | Key | Action |
 | --- | --- |
-| `j`/`k`/arrows, PgUp/PgDn | Move selection |
+| `j`/`k`/arrows, `PgUp`/`PgDn` | Move selection |
 | `Enter` | Insert the command into the focused terminal (no Enter) |
 | `Ctrl+R` | Insert and press Enter |
-| `/` | Search (`Ctrl+U` clear) |
+| `/` | Search (`Ctrl+U` clears, `Esc` clears and closes) |
 | `n` | New snippet |
-| `e` | Edit selected snippet |
-| `d` | Delete selected snippet |
+| `e` | Edit the selected snippet |
+| `d` | Delete the selected snippet |
 | `s` | Settings |
-| `?` | Help |
-| `q`/`Esc` | Close the panel |
+| `?` | About / help |
+| `q` / `Esc` | Close the panel |
 
-Rows show `↵ ▶ ✎ ×` actions when selected or hovered; click them with the
-mouse. Double-click a row to insert it.
+Form fields: `名称` (required), `命令` (required, multi-line rounded box where
+`Enter` inserts a newline), `说明`, `标签` (placed last). `Tab`/`↑↓` moves
+between fields, `Ctrl+S` saves, `Esc` cancels, and the bottom row holds
+`取消` / `保存`.
+
+Detail pane: title (name), separator, then label-aligned fields `标签`,
+`更新`, `命令`, `说明`.
+
+Version: `rex-snippets version`, `-V` or `--version` prints
+`rex-snippets <version>`.
 
 ## Files
 
-- `~/.config/rex/rex-snippets/`: Lua plugin entry
-- `~/.local/bin/rex-snippets`: panel/bridge binary
+- `~/.config/rex/rex-snippets/`: Lua plugin entry (`init.lua`, `bridge.lua`)
+- `~/.local/bin/rex-snippets`: panel and bridge binary
 - `~/.local/share/rex-snippets/snippets.json`: snippet records
 - `~/.local/share/rex-snippets/settings.json`: panel settings
+- `assets/logo/`: logo assets (app icon, mascot, wordmark, banners)
 
 ## Development
 

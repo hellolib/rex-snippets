@@ -1,24 +1,30 @@
 <p align="center">
+  <img src="assets/logo/rex-snippets-wordmark.png" alt="rex-snippets" width="560">
+</p>
+
+<p align="center">
   <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
 </p>
 
-# rex-snippets
-
-Rex 的 Snippet 管理插件。
-
-一个常驻悬浮窗面板，用来保存、搜索、插入和运行常用命令。由 Lua 插件入口、
-Rust 桥接进程和 ratatui TUI 组成。
+[Rex](https://superlogical.com/rex/) 的 Snippet 管理插件。它提供一个悬浮窗面板，
+用来保存常用命令，支持搜索、新建 / 编辑 / 删除、插入到聚焦终端以及立即运行。
+由 Lua 插件入口、Rust 桥接进程和 ratatui TUI 组成。
 
 ## 功能
 
-- 悬浮窗面板（`ctrl+alt+i` 开关）
-- 按名称 / 标签 / 命令 / 说明搜索
-- 新建、编辑、删除 Snippet（删除有确认）
-- 插入到聚焦终端（不回车），或立即运行
-- 选中或鼠标悬浮时显示行内操作（插入 / 运行 / 编辑 / 删除）
-- 设置：悬浮窗比例、语言、删除前确认
-- 鼠标与键盘操作，交互模型与 rex-ssh 面板一致
-- 纯 JSON 存储：`~/.local/share/rex-snippets/snippets.json`
+- 悬浮窗面板（`ctrl+alt+i` 开关），始终以居中浮层显示
+- 按名称、标签、命令和说明搜索（`/`，`Ctrl+U` 清空）
+- 新建、编辑、删除 Snippet，带校验和删除确认
+- 表单内命令支持多行编辑（`Enter` 插入换行）
+- 把命令插入到聚焦终端但不回车（`Enter`），或写入并回车立即运行（`Ctrl+R`）
+- 选中或鼠标悬浮时显示行尾操作：`↵ 插入`、`⏵ 运行`、`✎ 编辑`、`× 删除`；
+  双击行可直接插入
+- 标签在列表中跟在名称后面以暗色 `#tag` 展示，详情中同样展示
+- 设置：悬浮窗比例（0.05–0.90）、语言、删除前确认
+- 关于弹窗（`?` 或右下角 `i`）：显示版本号、GitHub 仓库链接和可滚动的使用帮助
+- 鼠标与键盘操作（点击、悬浮、滚轮、`PgUp`/`PgDn`、弹窗）
+- 中英双语界面（`en-US` / `zh-CN`），纯 JSON 存储：
+  `~/.local/share/rex-snippets/snippets.json`
 
 ## 依赖
 
@@ -26,6 +32,8 @@ Rust 桥接进程和 ratatui TUI 组成。
 - 从源码构建时需要 Rust 工具链
 
 ## 安装
+
+从源码目录安装：
 
 ```sh
 ./install.sh --from-source
@@ -37,39 +45,60 @@ managed `require("rex-snippets").setup{}` 块，并重载 Rex 配置。
 
 ## 配置
 
+默认快捷键为 `ctrl+alt+i`。可在 `~/.config/rex/init.lua` 中覆盖：
+
 ```lua
 require("rex-snippets").setup{
   key = "ctrl+alt+i",     -- 开关快捷键（false 关闭）
   overlay_ratio = 0.70,   -- 面板宽高占窗口比例
-  language = "auto",      -- "auto" | "zh-CN" | "en-US"
+  language = "auto",      -- "auto"、"zh-CN" 或 "en-US"
 }
 ```
 
-面板里改的设置会写到 `~/.local/share/rex-snippets/settings.json`，优先于 `setup{}`。
+面板里改的设置会写到 `~/.local/share/rex-snippets/settings.json`，优先于 `setup{}`
+（优先级：默认值 < `setup{}` < `settings.json`）。
+
+环境变量覆盖：`REX_CONFIG`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、
+`REX_SNIPPETS_CODE_DIR`、`REX_SNIPPETS_DATA_DIR`、`REX_SNIPPETS_INIT_LUA`、
+`REX_SNIPPETS_BIN`、`REX_SNIPPETS_LANG`。
+
+图标：面板只使用纯文本 Unicode 符号（`↵`、`⏵`、`✎`、`×`、`⌕`、`⚙`、`i`、`+`），
+不依赖 Nerd Font 或彩色 emoji 字体。
 
 ## 使用
 
+使用 `ctrl+alt+i` 或 `rex_snippets_open` 动作打开面板。顶栏按钮包括：新建（`+`）、
+设置、搜索；宽屏显示图标+文字，窄屏折叠为图标。右下角的关于按钮使用简单的 `i` 符号，
+显示版本号、仓库链接和可滚动的使用帮助。
+
 | 按键 | 作用 |
 | --- | --- |
-| `j`/`k`/方向键、PgUp/PgDn | 移动选择 |
+| `j`/`k`/方向键、`PgUp`/`PgDn` | 移动选择 |
 | `Enter` | 把命令插入到聚焦终端（不回车） |
 | `Ctrl+R` | 插入并回车运行 |
-| `/` | 搜索（`Ctrl+U` 清空） |
+| `/` | 搜索（`Ctrl+U` 清空，`Esc` 清空并关闭） |
 | `n` | 新建 Snippet |
 | `e` | 编辑选中项 |
 | `d` | 删除选中项 |
 | `s` | 设置 |
-| `?` | 帮助 |
-| `q`/`Esc` | 关闭面板 |
+| `?` | 关于 / 帮助 |
+| `q` / `Esc` | 关闭面板 |
 
-行被选中或鼠标悬浮时显示 `↵ ▶ ✎ ×`，可点击；双击行可直接插入。
+表单项：`名称`（必填）、`命令`（必填，圆角多行框，`Enter` 插入换行）、`说明`、
+`标签`（放在最后）。`Tab`/`↑↓` 切换字段，`Ctrl+S` 保存，`Esc` 取消，底部为
+`取消` / `保存`。
+
+详情区：标题（名称）、分隔线，以及标签对齐的字段：`标签`、`更新`、`命令`、`说明`。
+
+版本：`rex-snippets version`、`-V` 或 `--version` 输出 `rex-snippets <版本号>`。
 
 ## 文件
 
-- `~/.config/rex/rex-snippets/`：Lua 插件入口
+- `~/.config/rex/rex-snippets/`：Lua 插件入口（`init.lua`、`bridge.lua`）
 - `~/.local/bin/rex-snippets`：面板/桥接二进制
 - `~/.local/share/rex-snippets/snippets.json`：Snippet 数据
 - `~/.local/share/rex-snippets/settings.json`：面板设置
+- `assets/logo/`：logo 资源（应用图标、吉祥物、wordmark、深浅横幅）
 
 ## 开发
 
