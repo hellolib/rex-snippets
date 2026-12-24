@@ -160,7 +160,6 @@ enum Btn {
     DeleteCancel,
     DeleteConfirm,
     HelpClose,
-    SettingsHelp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,9 +243,6 @@ impl FormState {
     fn validate(&self) -> Result<(String, String, String), String> {
         let name = self.name.trim().to_string();
         let command = self.command.trim_end().to_string();
-        if name.is_empty() {
-            return Err("名称不能为空".to_string());
-        }
         if command.trim().is_empty() {
             return Err("命令不能为空".to_string());
         }
@@ -269,7 +265,6 @@ struct SettingsState {
     confirm_delete: bool,
     focus: usize,
     error: Option<String>,
-    show_help: bool,
     reset_pending: bool,
 }
 
@@ -387,7 +382,10 @@ impl App {
             rows.push(RowItem { snippet });
         }
         rows.sort_by(|a, b| {
-            a.snippet.name.to_lowercase().cmp(&b.snippet.name.to_lowercase())
+            a.snippet
+                .display_name()
+                .to_lowercase()
+                .cmp(&b.snippet.display_name().to_lowercase())
         });
         self.rows = rows;
         if let Some(id) = wanted {
@@ -574,7 +572,6 @@ impl App {
             confirm_delete: eff.confirm_delete,
             focus: S_OVERLAY_RATIO,
             error: None,
-            show_help: false,
             reset_pending: false,
         }
     }
@@ -589,7 +586,6 @@ impl App {
             confirm_delete: eff.confirm_delete,
             focus,
             error: None,
-            show_help: false,
             reset_pending: true,
         }
     }
@@ -860,15 +856,6 @@ fn handle_form_key(app: &mut App, mut form: FormState, key: KeyEvent) -> Option<
 }
 
 fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -> Option<Modal> {
-    if state.show_help {
-        if matches!(
-            key.code,
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('q')
-        ) {
-            state.show_help = false;
-        }
-        return Some(Modal::Settings(state));
-    }
     if app.select.is_some() {
         match key.code {
             KeyCode::Esc => app.select = None,
@@ -1081,10 +1068,6 @@ fn handle_modal_button(app: &mut App, modal: Modal, btn: Btn) -> Option<Modal> {
         (Modal::Settings(state), Btn::SettingsReset) => {
             let next = app.reset_settings_state(state.focus);
             Some(Modal::Settings(next))
-        }
-        (Modal::Settings(mut state), Btn::SettingsHelp) => {
-            state.show_help = !state.show_help;
-            Some(Modal::Settings(state))
         }
         (modal, _) => Some(modal),
     }
@@ -1910,9 +1893,10 @@ fn row_line(
     } else {
         theme::text()
     };
-    let name_full_w = UnicodeWidthStr::width(row.snippet.name.as_str());
+    let display_name = row.snippet.display_name();
+    let name_full_w = UnicodeWidthStr::width(display_name.as_str());
     if name_full_w <= left_avail {
-        spans.push(Span::styled(row.snippet.name.clone(), name_style));
+        spans.push(Span::styled(display_name.clone(), name_style));
         used += name_full_w;
         // Tags follow the name as muted `#tag` labels, same as rex-ssh.
         for tag in &row.snippet.tags {
@@ -1928,7 +1912,7 @@ fn row_line(
             used += 1 + label_w;
         }
     } else {
-        let name = truncate_width(&row.snippet.name, left_avail);
+        let name = truncate_width(&display_name, left_avail);
         let w = UnicodeWidthStr::width(name.as_str());
         spans.push(Span::styled(name, name_style));
         used += w;
@@ -2050,7 +2034,7 @@ fn detail_lines(app: &App, snippet: &Snippet, width: usize) -> Vec<Line<'static>
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(Span::styled(
-        truncate_width(&snippet.name, width.saturating_sub(1)),
+        truncate_width(&snippet.display_name(), width.saturating_sub(1)),
         theme::title(),
     )));
     if width > 0 {
@@ -2409,7 +2393,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
 fn draw_delete_modal(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize) {
     let name = app
         .selected_snippet()
-        .map(|s| s.name.clone())
+        .map(|s| s.display_name())
         .unwrap_or_default();
     let message = format!(
         "{}「{}」？\n\n{}",
@@ -2551,7 +2535,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         name_label,
         &form.name,
         form.focus == F_NAME,
-        true,
+        false,
     ));
 
     // Command: rounded multiline box starts on the second row (its top border
@@ -2746,7 +2730,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         .min(full_area.width as u32) as u16;
     let inner_w_est = width.saturating_sub(4);
     let btn_rows = button_rows_needed(inner_w_est, &buttons);
-    let desired_rows = fields.len() as u16 + 2 + 4 + btn_rows + u16::from(state.error.is_some());
+    let desired_rows = fields.len() as u16 + 2 + 6 + btn_rows + u16::from(state.error.is_some());
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(tr(app, "设置", "Settings"), area);
@@ -2805,52 +2789,37 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         lines.push(Line::from(spans));
     }
     let fields_h = inner.height.saturating_sub(btn_rows + 1);
-    if state.show_help {
-        let help_body = tr(
+    f.render_widget(
+        Paragraph::new(Text::from(lines)),
+        Rect::new(inner.x, inner.y, inner.width, fields_h),
+    );
+    for (idx, line_no, label) in &select_rows {
+        if *line_no >= fields_h {
+            continue;
+        }
+        let y = inner.y + *line_no;
+        let open = app
+            .select
+            .as_ref()
+            .map(|sel| sel.field == *idx)
+            .unwrap_or(false);
+        draw_select_box(
+            f,
             app,
-            "悬浮窗比例  面板宽度/高度占窗口的比例，范围 0.05-0.90，居中显示。面板始终是悬浮窗。\n\n语言  界面语言：自动 | 简体中文 | English。\n\n删除前确认  删除 Snippet 前是否弹出确认。\n\n保存  写入 settings.json，优先于 setup 参数。\n\n重置  恢复默认设置，保存后生效。",
-            "Overlay ratio  the panel's width/height share of the window, range 0.05-0.90, centered. The panel is always a floating overlay.\n\nLanguage  UI language: auto | Chinese | English.\n\nConfirm deletes  ask before deleting a snippet.\n\nSave  writes settings.json, which overrides setup{}.\n\nReset  restores defaults, applied when you save.",
-        );
-        let help_area = Rect::new(inner.x, inner.y, inner.width, fields_h);
-        f.render_widget(
-            Paragraph::new(help_body).style(theme::text()).wrap(Wrap { trim: false }),
-            help_area,
-        );
-    } else {
-        f.render_widget(
-            Paragraph::new(Text::from(lines)),
-            Rect::new(inner.x, inner.y, inner.width, fields_h),
+            inner.x + name_w as u16 + 3,
+            y,
+            inner.x + inner.width,
+            label,
+            *idx,
+            open,
         );
     }
-    if !state.show_help {
-        for (idx, line_no, label) in &select_rows {
-            if *line_no >= fields_h {
-                continue;
-            }
-            let y = inner.y + *line_no;
-            let open = app
-                .select
-                .as_ref()
-                .map(|sel| sel.field == *idx)
-                .unwrap_or(false);
-            draw_select_box(
-                f,
-                app,
-                inner.x + name_w as u16 + 3,
-                y,
-                inner.x + inner.width,
-                label,
-                *idx,
-                open,
-            );
-        }
-        for (idx, row) in &field_rows {
-            if *row < fields_h {
-                app.hits.push((
-                    Rect::new(inner.x, inner.y + *row, inner.width, 1),
-                    HitAction::Field(usize::MAX - *idx),
-                ));
-            }
+    for (idx, row) in &field_rows {
+        if *row < fields_h {
+            app.hits.push((
+                Rect::new(inner.x, inner.y + *row, inner.width, 1),
+                HitAction::Field(usize::MAX - *idx),
+            ));
         }
     }
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
@@ -2862,19 +2831,6 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
-    // Bottom-left help icon, same as rex-ssh settings modal.
-    let help_text = format!(" {} ", icons.get(Icon::Help));
-    let help_w = (UnicodeWidthStr::width(help_text.as_str()) as u16).min(inner.width);
-    if help_w > 0 {
-        let rect = Rect::new(inner.x, btn_y, help_w, 1);
-        let style = if state.show_help {
-            theme::form_focus()
-        } else {
-            theme::accent()
-        };
-        f.render_widget(Paragraph::new(help_text).style(style), rect);
-        app.hits.push((rect, HitAction::Button(Btn::SettingsHelp)));
-    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -2938,7 +2894,7 @@ fn restore_terminal_best_effort() {
 fn modal_input_focused(app: &App) -> bool {
     match app.modal.as_ref() {
         Some(Modal::Form(_)) => true,
-        Some(Modal::Settings(state)) => state.focus == S_OVERLAY_RATIO && !state.show_help,
+        Some(Modal::Settings(state)) => state.focus == S_OVERLAY_RATIO,
         _ => false,
     }
 }

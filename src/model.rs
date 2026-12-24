@@ -58,6 +58,25 @@ impl Snippet {
         }
     }
 
+    /// Display name: the name when set, else the command's first non-empty line.
+    pub fn display_name(&self) -> String {
+        let n = self.name.trim();
+        if !n.is_empty() {
+            return n.to_string();
+        }
+        let first = self
+            .command
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
+        if first.is_empty() {
+            "—".to_string()
+        } else {
+            first.to_string()
+        }
+    }
+
     /// Search match against name, command, tags and description.
     pub fn matches(&self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
@@ -97,6 +116,16 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_name_falls_back_to_first_command_line() {
+        let mut s = Snippet::new("", "git status\ngit diff", vec![], "");
+        assert_eq!(s.display_name(), "git status");
+        s.name = "  名字  ".into();
+        assert_eq!(s.display_name(), "名字");
+        let empty = Snippet::new("", "", vec![], "");
+        assert_eq!(empty.display_name(), "—");
+    }
 
     #[test]
     fn matches_name_command_tags() {
