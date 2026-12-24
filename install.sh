@@ -31,6 +31,15 @@ for arg in "$@"; do
   esac
 done
 
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*)
+    if [ -f "$(dirname "${BASH_SOURCE[0]}")/install.ps1" ]; then
+      echo "install.sh: Windows detected, use install.ps1 (powershell -ExecutionPolicy Bypass -File install.ps1)" >&2
+      exit 2
+    fi
+    ;;
+esac
+
 info() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -110,42 +119,6 @@ if [ ! -f "$DATA_DIR/snippets.json" ]; then
   printf '{\n  "version": 1,\n  "snippets": []\n}\n' > "$DATA_DIR/snippets.json"
   chmod 0600 "$DATA_DIR/snippets.json"
 fi
-
-info "install managed load block in $INIT_LUA"
-INIT_LUA="$INIT_LUA" python3 - <<'PY'
-import os
-from pathlib import Path
-
-path = Path(os.path.expanduser(os.environ["INIT_LUA"]))
-start = "-- >>> rex-snippets managed load >>>"
-end = "-- <<< rex-snippets managed load <<<"
-block = f"{start}\nrequire(\"rex-snippets\").setup{{}}\n{end}\n"
-if path.exists():
-    text = path.read_text()
-    mode = path.stat().st_mode & 0o777
-else:
-    text = ""
-    mode = 0o644
-lines = text.splitlines(keepends=True)
-out = []
-skip = False
-for line in lines:
-    s = line.strip()
-    if s == start:
-        skip = True
-        continue
-    if s == end:
-        skip = False
-        continue
-    if not skip:
-        out.append(line)
-new = "".join(out)
-if new and not new.endswith("\n"):
-    new += "\n"
-new += block
-path.write_text(new)
-os.chmod(path, mode)
-PY
 
 if [ "${REX_SNIPPETS_NO_RELOAD:-0}" != "1" ]; then
   if REX_CLI="$(find_rex_cli)"; then

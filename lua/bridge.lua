@@ -15,12 +15,13 @@ local sock = arg("sock", "")
 local session_id = arg("session_id", "")
 local window_id = arg("window_id", "")
 local panel_bin = arg("panel_bin", "")
-local home = arg("home", os.getenv("TMPDIR") or "/tmp")
+local home = arg("home", (os.getenv("TEMP") or os.getenv("TMP") or os.getenv("TMPDIR") or "/tmp"))
 local anchor_id = arg("anchor_id", "")
 local setup_json = arg("setup_json", "{}")
 local panel_block_id = ""
 local pending_close = nil
 local IS_WINDOWS = package.config:sub(1, 1) == "\\"
+  or (os.getenv("OS") or ""):lower():find("windows", 1, true) ~= nil
 local closing = false
 local seen_panel = false
 local startup_ticks = 0
@@ -31,6 +32,15 @@ local actions = {}
 
 local function log(msg)
   pcall(rex.log, "rex-snippets bridge: " .. tostring(msg))
+end
+
+local function pid_file_path()
+  if IS_WINDOWS and sock:sub(1, 9) == "\\\\.\\pipe\\" then
+    local name = sock:sub(10):gsub("[^%w%-_]", "_")
+    local tmp = os.getenv("TEMP") or os.getenv("TMP") or "."
+    return tmp .. "\\rex-snippets-" .. name .. ".pid"
+  end
+  return sock .. ".pid"
 end
 
 local function trim(s)
@@ -224,6 +234,15 @@ function actions.switch_layout(params)
     focus = true,
     layout = new_layout,
   })
+  if not created then
+    rex.call("session.attach", { session_id = session_id })
+    created, err = rex.call("session.new_layer", {
+      session_id = session_id,
+      bounds = { off, off, overlay_ratio, overlay_ratio },
+      focus = true,
+      layout = new_layout,
+    })
+  end
   if type(created) ~= "table" or type(created.block_ids) ~= "table" or not created.block_ids[1] then
     return nil, "err.create_panel_failed", { error = tostring(err or "") }
   end
@@ -356,11 +375,11 @@ local function cleanup()
       helper:kill()
     end)
   end
-  if not IS_WINDOWS then
-    if sock ~= "" then
+  if sock ~= "" then
+    if not IS_WINDOWS then
       pcall(os.remove, sock)
-      pcall(os.remove, sock .. ".pid")
     end
+    pcall(os.remove, pid_file_path())
   end
 end
 
@@ -372,7 +391,15 @@ local function tick()
   end
   local pid = own_helper_pid()
   if pid then
-    local r = rex.exec({ "kill", "-0", tostring(pid) })
+    local r
+    if IS_WINDOWS then
+      r = rex.exec({ "tasklist", "/FI", "PID eq " .. tostring(pid), "/NH" })
+      if r and r.ok and type(r.stdout) == "string" then
+        r = { ok = r.stdout:find(tostring(pid), 1, true) ~= nil }
+      end
+    else
+      r = rex.exec({ "kill", "-0", tostring(pid) })
+    end
     if not r or not r.ok then
       log("helper process is gone; exiting")
       cleanup()

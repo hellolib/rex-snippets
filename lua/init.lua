@@ -63,7 +63,34 @@ local function expand_home(path)
 end
 
 local function home_dir()
-  return getenv("HOME") or getenv("USERPROFILE") or "/tmp"
+  local h = getenv("HOME") or getenv("USERPROFILE")
+  if h then
+    return h
+  end
+  if not IS_WINDOWS then
+    local r = run_capture({ "sh", "-c", "printf %s \"$HOME\"" })
+    if r and type(r.stdout) == "string" and r.stdout ~= "" then
+      return trim(r.stdout)
+    end
+  end
+  local drive = getenv("HOMEDRIVE")
+  local hpath = getenv("HOMEPATH")
+  if drive and hpath then
+    return drive .. hpath
+  end
+  if IS_WINDOWS then
+    local sysdrive = getenv("SystemDrive")
+    return sysdrive and (sysdrive .. "\\Users\\Default") or "C:\\"
+  end
+  return "/tmp"
+end
+
+local function local_app_data()
+  return getenv("LOCALAPPDATA") or (home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Local")
+end
+
+local function app_data()
+  return getenv("APPDATA") or (home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Roaming")
 end
 
 local function current_uid()
@@ -81,7 +108,10 @@ local function current_uid()
 end
 
 local function default_bin_path()
-  return home_dir() .. PATH_SEP .. ".local" .. PATH_SEP .. "bin" .. PATH_SEP .. (IS_WINDOWS and "rex-snippets.exe" or "rex-snippets")
+  if IS_WINDOWS then
+    return local_app_data() .. PATH_SEP .. "Programs" .. PATH_SEP .. "rex-snippets" .. PATH_SEP .. "rex-snippets.exe"
+  end
+  return home_dir() .. PATH_SEP .. ".local" .. PATH_SEP .. "bin" .. PATH_SEP .. "rex-snippets"
 end
 
 local function default_code_dir()
@@ -91,6 +121,10 @@ local function default_code_dir()
       return rex_config:gsub("[\\/][^\\/]+$", "") .. PATH_SEP .. "rex-snippets"
     end
     return rex_config .. PATH_SEP .. "rex-snippets"
+  end
+  if IS_WINDOWS then
+    local cfg = getenv("XDG_CONFIG_HOME") or app_data()
+    return cfg .. PATH_SEP .. "rex" .. PATH_SEP .. "rex-snippets"
   end
   local cfg = getenv("XDG_CONFIG_HOME") or (home_dir() .. "/.config")
   return cfg .. "/rex/rex-snippets"
@@ -103,14 +137,17 @@ local function data_dir()
   end
   local xdg = getenv("XDG_DATA_HOME")
   if xdg then
-    return expand_home(xdg) .. "/rex-snippets"
+    return expand_home(xdg) .. PATH_SEP .. "rex-snippets"
+  end
+  if IS_WINDOWS then
+    return local_app_data() .. PATH_SEP .. "rex-snippets"
   end
   return home_dir() .. "/.local/share/rex-snippets"
 end
 
 local function runtime_dir()
   if IS_WINDOWS then
-    return home_dir() .. PATH_SEP .. "AppData" .. PATH_SEP .. "Local" .. PATH_SEP .. "Temp" .. PATH_SEP .. "rex-snippets"
+    return local_app_data() .. PATH_SEP .. "Temp" .. PATH_SEP .. "rex-snippets"
   end
   local xdg = getenv("XDG_RUNTIME_DIR")
   if xdg then
@@ -158,12 +195,33 @@ local function rex_bin()
   if found and found ~= "" then
     return found
   end
-  local candidates = {
-    home_dir() .. "/.local/bin/rex",
-    "/usr/local/bin/rex",
-    "/opt/homebrew/bin/rex",
-    "/usr/bin/rex",
-  }
+  local candidates
+  if IS_WINDOWS then
+    local local_app = local_app_data()
+    local program_files = getenv("ProgramFiles") or "C:\\Program Files"
+    local program_files_x86 = getenv("ProgramFiles(x86)")
+    candidates = {
+      local_app .. PATH_SEP .. "Superlogical" .. PATH_SEP .. "Rex" .. PATH_SEP .. "bin" .. PATH_SEP .. "rex.exe",
+      local_app .. PATH_SEP .. "Programs" .. PATH_SEP .. "Rex" .. PATH_SEP .. "rex.exe",
+      local_app .. PATH_SEP .. "Programs" .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe",
+      program_files .. PATH_SEP .. "Rex" .. PATH_SEP .. "rex.exe",
+      program_files .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe",
+      home_dir() .. PATH_SEP .. ".local" .. PATH_SEP .. "bin" .. PATH_SEP .. "rex.exe",
+      "C:\\Program Files\\Rex\\rex.exe",
+      "C:\\Program Files\\Rex Server\\rex.exe",
+    }
+    if program_files_x86 and program_files_x86 ~= "" then
+      candidates[#candidates + 1] =
+        program_files_x86 .. PATH_SEP .. "Rex Server" .. PATH_SEP .. "rex.exe"
+    end
+  else
+    candidates = {
+      home_dir() .. "/.local/bin/rex",
+      "/usr/local/bin/rex",
+      "/opt/homebrew/bin/rex",
+      "/usr/bin/rex",
+    }
+  end
   for _, candidate in ipairs(candidates) do
     local f = io.open(candidate, "r")
     if f then
@@ -299,6 +357,11 @@ local function find_panel(session_id, window_id)
   return nil
 end
 
+local function session_has_windows(session_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  return type(view) == "table" and type(view.windows) == "table" and #view.windows > 0
+end
+
 local function close_panel(session_id, panel)
   if not panel then
     return false
@@ -401,12 +464,36 @@ function M.open_panel(ctx, opts)
   end
   local overlay_ratio = effective_overlay_ratio(opts)
   local layout = panel_layout_node(opts, setup_json, sock)
+  -- Rex 1.x rejects session.new_layer with 409 when the session is empty.
+  if not session_has_windows(session_id) then
+    rex.call("session.attach", { session_id = session_id })
+    local created, err = rex.call("session.new_window", {
+      session_id = session_id,
+      window_label = "rex-snippets",
+      layout = layout,
+      focus = true,
+    })
+    if not created then
+      rex.log("rex-snippets: failed to open panel in empty session: " .. tostring(err))
+      return false
+    end
+    return true
+  end
   local created, err = rex.call("session.new_layer", {
     session_id = session_id,
     bounds = overlay_bounds(overlay_ratio),
     focus = true,
     layout = layout,
   })
+  if not created then
+    rex.call("session.attach", { session_id = session_id })
+    created, err = rex.call("session.new_layer", {
+      session_id = session_id,
+      bounds = overlay_bounds(overlay_ratio),
+      focus = true,
+      layout = layout,
+    })
+  end
   if not created then
     rex.log("rex-snippets: failed to open panel: " .. tostring(err))
     return false

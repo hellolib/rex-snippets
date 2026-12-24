@@ -12,8 +12,6 @@ use std::path::Path;
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const MARKER_START: &str = "-- >>> rex-snippets managed load >>>";
-const MARKER_END: &str = "-- <<< rex-snippets managed load <<<";
 
 fn usage() -> String {
     format!(
@@ -64,7 +62,7 @@ fn probe_bridge(socket: &str) -> i32 {
 
 fn init() -> i32 {
     let paths = Paths::from_env();
-    match paths.ensure_data_dir() {
+    match rex_snippets::service::ensure_ready(&paths) {
         Ok(()) => {
             println!("rex-snippets initialized ({})", paths.data_dir.display());
             0
@@ -76,51 +74,18 @@ fn init() -> i32 {
     }
 }
 
-fn strip_marker_block(text: &str) -> (String, bool) {
-    let mut out = String::with_capacity(text.len());
-    let mut skipping = false;
-    let mut changed = false;
-    for line in text.split_inclusive('\n') {
-        let s = line.trim();
-        if s == MARKER_START {
-            skipping = true;
-            changed = true;
-            continue;
-        }
-        if s == MARKER_END {
-            skipping = false;
-            changed = true;
-            continue;
-        }
-        if !skipping {
-            out.push_str(line);
-        }
-    }
-    (out, changed)
-}
-
 fn uninit(purge: bool) -> i32 {
     let paths = Paths::from_env();
-    // Remove the managed block from init.lua.
-    if let Ok(text) = std::fs::read_to_string(&paths.init_lua) {
-        let (new_text, changed) = strip_marker_block(&text);
-        if changed {
-            if let Err(e) = std::fs::write(&paths.init_lua, new_text) {
-                eprintln!("uninit failed: write {}: {e}", paths.init_lua.display());
-                return 1;
-            }
+    match rex_snippets::service::uninit(&paths, purge) {
+        Ok(()) => {
+            println!("rex-snippets uninitialized");
+            0
+        }
+        Err(e) => {
+            eprintln!("uninit failed: {e}");
+            1
         }
     }
-    if purge {
-        if let Err(e) = std::fs::remove_dir_all(&paths.data_dir) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("uninit failed: remove {}: {e}", paths.data_dir.display());
-                return 1;
-            }
-        }
-    }
-    println!("rex-snippets uninitialized");
-    0
 }
 
 fn main() {
@@ -173,22 +138,3 @@ fn main() {
     std::process::exit(code);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strip_marker_block_removes_only_managed_lines() {
-        let input = "require(\"ssh\")\n-- >>> rex-snippets managed load >>>\nrequire(\"rex-snippets\").setup{}\n-- <<< rex-snippets managed load <<<\nrequire(\"rex-ssh\").setup{}\n";
-        let (out, changed) = strip_marker_block(input);
-        assert!(changed);
-        assert_eq!(out, "require(\"ssh\")\nrequire(\"rex-ssh\").setup{}\n");
-    }
-
-    #[test]
-    fn strip_marker_block_noop_without_markers() {
-        let (out, changed) = strip_marker_block("require(\"ssh\")\n");
-        assert!(!changed);
-        assert_eq!(out, "require(\"ssh\")\n");
-    }
-}

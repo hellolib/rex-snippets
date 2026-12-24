@@ -31,7 +31,8 @@ Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
 ## Requirements
 
-- Rex server with a local Unix socket endpoint (Linux / macOS)
+- Rex server with a local endpoint (Unix socket on Linux / macOS, named pipe or
+  loopback TCP on Windows)
 - Rust toolchain when building from source
 
 ## Install
@@ -45,7 +46,21 @@ From a checkout:
 The installer copies the Lua plugin to `~/.config/rex/rex-snippets/`, installs
 `~/.local/bin/rex-snippets`, creates the data directory, adds a managed
 `require("rex-snippets").setup{}` block to `~/.config/rex/init.lua`, and reloads
-the Rex config.
+the Rex config. `rex-snippets init` (also run by the installer) embeds the Lua
+plugin in the binary and writes both the plugin files and the marker block.
+
+On Windows use PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+# or from a release:
+irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps1 | iex
+```
+
+`install.ps1` downloads `rex-snippets-windows-x86_64.exe` (or installs
+`REX_SNIPPETS_BIN_SRC`), verifies `SHA256SUMS`, and installs to
+`%LOCALAPPDATA%\Programs\rex-snippets\rex-snippets.exe`. Code lives in
+`%APPDATA%\rex\rex-snippets`, data in `%LOCALAPPDATA%\rex-snippets`.
 
 ## Configuration
 
@@ -104,9 +119,12 @@ Version: `rex-snippets version`, `-V` or `--version` prints
 
 ## Files
 
-- `~/.config/rex/rex-snippets/`: Lua plugin entry (`init.lua`, `bridge.lua`)
-- `~/.local/bin/rex-snippets`: panel and bridge binary
-- `~/.local/share/rex-snippets/snippets.json`: snippet records
+- `~/.config/rex/rex-snippets/`: Lua plugin entry (`init.lua`, `bridge.lua`);
+  `%APPDATA%\rex\rex-snippets` on Windows
+- `~/.local/bin/rex-snippets`: panel and bridge binary;
+  `%LOCALAPPDATA%\Programs\rex-snippets\rex-snippets.exe` on Windows
+- `~/.local/share/rex-snippets/snippets.json`: snippet records;
+  `%LOCALAPPDATA%\rex-snippets` on Windows
 - `~/.local/share/rex-snippets/settings.json`: panel settings
 - `assets/logo/`: logo assets (app icon, mascot, wordmark, banners)
 

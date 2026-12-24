@@ -28,7 +28,7 @@
 
 ## 依赖
 
-- Rex 服务器（本地 Unix socket，Linux / macOS）
+- Rex 服务器（本地端点：Linux / macOS 为 Unix socket，Windows 为命名管道或回环 TCP）
 - 从源码构建时需要 Rust 工具链
 
 ## 安装
@@ -41,7 +41,21 @@
 
 安装脚本会复制 Lua 插件到 `~/.config/rex/rex-snippets/`，安装二进制
 `~/.local/bin/rex-snippets`，初始化数据目录，在 `~/.config/rex/init.lua` 写入
-managed `require("rex-snippets").setup{}` 块，并重载 Rex 配置。
+managed `require("rex-snippets").setup{}` 块，并重载 Rex 配置。`rex-snippets init`
+（安装脚本也会调用）会把 Lua 插件嵌入二进制，再写出插件文件和标记块。
+
+Windows 下使用 PowerShell 安装：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+# 或直接从 release 安装：
+irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps1 | iex
+```
+
+`install.ps1` 会下载 `rex-snippets-windows-x86_64.exe`（或使用
+`REX_SNIPPETS_BIN_SRC`），校验 `SHA256SUMS`，安装到
+`%LOCALAPPDATA%\Programs\rex-snippets\rex-snippets.exe`。插件代码位于
+`%APPDATA%\rex\rex-snippets`，数据位于 `%LOCALAPPDATA%\rex-snippets`。
 
 ## 配置
 
@@ -94,9 +108,12 @@ require("rex-snippets").setup{
 
 ## 文件
 
-- `~/.config/rex/rex-snippets/`：Lua 插件入口（`init.lua`、`bridge.lua`）
-- `~/.local/bin/rex-snippets`：面板/桥接二进制
-- `~/.local/share/rex-snippets/snippets.json`：Snippet 数据
+- `~/.config/rex/rex-snippets/`：Lua 插件入口（`init.lua`、`bridge.lua`）；
+  Windows 为 `%APPDATA%\rex\rex-snippets`
+- `~/.local/bin/rex-snippets`：面板/桥接二进制；
+  Windows 为 `%LOCALAPPDATA%\Programs\rex-snippets\rex-snippets.exe`
+- `~/.local/share/rex-snippets/snippets.json`：Snippet 数据；
+  Windows 为 `%LOCALAPPDATA%\rex-snippets`
 - `~/.local/share/rex-snippets/settings.json`：面板设置
 - `assets/logo/`：logo 资源（应用图标、吉祥物、wordmark、深浅横幅）
 

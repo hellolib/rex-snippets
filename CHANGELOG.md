@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Windows support: platform abstraction layer with Unix socket / named pipe IPC,
+  flock / LockFileEx data locking, atomic write via MoveFileExW, and
+  SetConsoleCtrlHandler shutdown handling
+- `init` now embeds the Lua plugin in the binary and writes both the plugin
+  files and the managed `require("rex-snippets").setup{}` block without needing
+  python3
+- Added `install.ps1`, a release workflow with Linux/macOS/Windows assets and
+  SHA256SUMS, plus Windows paths for code, data and binary
+
 ## v0.1.0
 
 - Snippet manager plugin for Rex with a floating overlay panel, search, create/edit/delete, insert and run
