@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
+</p>
+
 # rex-snippets
 
 Rex 的 Snippet 管理插件。
