@@ -1621,7 +1621,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         .toast
         .as_ref()
         .is_some_and(|toast| Instant::now() < toast.expires);
-    let bottom_h = (1 + u16::from(toast_active)).min(inner.height.saturating_sub(top_h));
+    let bottom_h = (2 + u16::from(toast_active)).min(inner.height.saturating_sub(top_h));
 
     // ---- Header row ----
     if top_h > 0 {
@@ -1773,7 +1773,7 @@ fn hovered_header_hint(app: &App) -> Option<&'static str> {
             Btn::Settings => tr(app, "设置", "Settings"),
             Btn::Search => tr(app, "搜索", "Search"),
             Btn::SearchClear => tr(app, "清除搜索", "Clear search"),
-            Btn::Help => tr(app, "帮助", "Help"),
+            Btn::Help => tr(app, "关于", "About"),
             _ => return None,
         }),
         _ => None,
