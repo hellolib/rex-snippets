@@ -701,6 +701,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('c') if ctrl => app.request_close(),
         KeyCode::Char('r') if ctrl => app.run_selected(),
         KeyCode::Char('s') if ctrl => app.open_settings(),
+        KeyCode::Char('s') => app.open_settings(),
         KeyCode::Char('q') => app.request_close(),
         KeyCode::Esc => {
             if app.search.is_empty() {
@@ -740,12 +741,13 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
 fn settings_select_options(
     state: &SettingsState,
     field: usize,
+    lang: &str,
 ) -> Option<(Vec<(String, String)>, usize)> {
     match field {
         S_LANGUAGE => {
             let options = vec![
-                ("auto".to_string(), "跟随系统 Auto".to_string()),
-                ("zh-CN".to_string(), "中文".to_string()),
+                ("auto".to_string(), crate::settings::t(lang, "自动", "Auto").to_string()),
+                ("zh-CN".to_string(), "简体中文".to_string()),
                 ("en-US".to_string(), "English".to_string()),
             ];
             let current = options
@@ -766,8 +768,8 @@ fn settings_select_options(
     }
 }
 
-fn settings_select_value_label(state: &SettingsState, field: usize) -> Option<String> {
-    let (options, current) = settings_select_options(state, field)?;
+fn settings_select_value_label(state: &SettingsState, field: usize, lang: &str) -> Option<String> {
+    let (options, current) = settings_select_options(state, field, lang)?;
     options.get(current).map(|(_, label)| label.clone())
 }
 
@@ -782,7 +784,7 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
 fn open_select_field(app: &mut App, modal: Modal, field: usize) -> Option<Modal> {
     match modal {
         Modal::Settings(state) => {
-            let (options, current) = match settings_select_options(&state, field) {
+            let (options, current) = match settings_select_options(&state, field, app.lang) {
                 Some(v) => v,
                 None => return Some(Modal::Settings(state)),
             };
@@ -916,7 +918,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
         }
         KeyCode::Char(' ') => {
             if state.focus != S_OVERLAY_RATIO {
-                app.select = open_settings_select(&state, state.focus);
+                app.select = open_settings_select(&state, state.focus, app.lang);
             }
             return Some(Modal::Settings(state));
         }
@@ -932,7 +934,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 }
                 S_BTN_CANCEL => None,
                 S_LANGUAGE | S_CONFIRM => {
-                    app.select = open_settings_select(&state, state.focus);
+                    app.select = open_settings_select(&state, state.focus, app.lang);
                     Some(Modal::Settings(state))
                 }
                 _ => {
@@ -967,8 +969,8 @@ fn settings_text_mut(state: &mut SettingsState) -> Option<&mut String> {
     }
 }
 
-fn open_settings_select(state: &SettingsState, field: usize) -> Option<SelectState> {
-    let (options, current) = settings_select_options(state, field)?;
+fn open_settings_select(state: &SettingsState, field: usize, lang: &str) -> Option<SelectState> {
+    let (options, current) = settings_select_options(state, field, lang)?;
     Some(SelectState {
         field,
         settings: true,
@@ -1156,7 +1158,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                             Modal::Settings(mut state) => {
                                 if idx < S_FIELDS {
                                     state.focus = idx;
-                                    app.select = open_settings_select(&state, idx);
+                                    app.select = open_settings_select(&state, idx, app.lang);
                                 }
                                 Some(Modal::Settings(state))
                             }
@@ -2711,7 +2713,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     fields.push((
         S_LANGUAGE,
         tr(app, "语言", "Language").to_string(),
-        settings_select_value_label(state, S_LANGUAGE).unwrap_or_default(),
+        settings_select_value_label(state, S_LANGUAGE, app.lang).unwrap_or_default(),
     ));
     fields.push((
         S_CONFIRM,
@@ -3110,8 +3112,8 @@ mod tests {
             field: S_LANGUAGE,
             settings: true,
             options: vec![
-                ("auto".to_string(), "Auto".to_string()),
-                ("zh-CN".to_string(), "中文".to_string()),
+                ("auto".to_string(), "自动".to_string()),
+                ("zh-CN".to_string(), "简体中文".to_string()),
             ],
             current: 0,
             cursor: 0,
