@@ -33,10 +33,17 @@ local function run_capture(argv)
   return r
 end
 
+local function trim(s)
+  if type(s) ~= "string" then
+    return ""
+  end
+  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
 local function is_macos()
   if MACOS == nil then
     MACOS = false
-    if not IS_WINDOWS then
+    if package.config:sub(1, 1) ~= "\\" then
       local r = run_capture({ "uname", "-s" })
       if r and type(r.stdout) == "string" then
         MACOS = trim(r.stdout) == "Darwin"
@@ -44,13 +51,6 @@ local function is_macos()
     end
   end
   return MACOS
-end
-
-local function trim(s)
-  if type(s) ~= "string" then
-    return ""
-  end
-  return (s:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
 local function getenv(name)
