@@ -91,6 +91,10 @@ struct UnixIpcListener(UnixListener);
 impl IpcListener for UnixIpcListener {
     fn accept_stream(&self) -> io::Result<Box<dyn IpcStream>> {
         let (stream, _addr) = self.0.accept()?;
+        // macOS/BSD accepted sockets inherit the listener's O_NONBLOCK flag;
+        // force client connections back to blocking mode so handle_client can
+        // wait for requests and responses.
+        stream.set_nonblocking(false)?;
         Ok(Box::new(stream))
     }
 

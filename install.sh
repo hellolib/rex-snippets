@@ -3,6 +3,7 @@
 #
 # Usage:
 #   ./install.sh [--from-source]
+#   curl -fsSL https://github.com/hellolib/rex-snippets/releases/latest/download/install.sh | bash
 #
 # Environment overrides:
 #   REX_CONFIG / XDG_CONFIG_HOME  Rex config directory base
@@ -11,6 +12,8 @@
 #   REX_SNIPPETS_BIN              binary path (default ~/.local/bin/rex-snippets)
 #   REX_SNIPPETS_INIT_LUA         Rex init.lua path
 #   REX_SNIPPETS_BIN_SRC          install this local binary instead of building
+#   REX_SNIPPETS_REPO             git repository URL (default hellolib/rex-snippets)
+#   REX_SNIPPETS_VERSION          release tag (default latest)
 #   REX_SNIPPETS_FROM_SOURCE=1    build with cargo
 #   REX_SNIPPETS_NO_RELOAD=1      do not run `rex config reload`
 
@@ -21,7 +24,7 @@ for arg in "$@"; do
   case "$arg" in
     --from-source) FROM_SOURCE=1 ;;
     -h|--help)
-      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -51,6 +54,7 @@ find_rex_cli() {
   fi
   local candidate
   for candidate in \
+    "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex" \
     "$HOME/.local/bin/rex" \
     "/usr/local/bin/rex" \
     "/opt/homebrew/bin/rex"; do
@@ -107,7 +111,48 @@ elif [ "$FROM_SOURCE" = "1" ]; then
   (cd "$SCRIPT_DIR" && cargo build --release --offline)
   install_binary_atomic "$SCRIPT_DIR/target/release/rex-snippets"
 else
-  die "pass --from-source (build locally) or set REX_SNIPPETS_BIN_SRC"
+  OS="$(uname -s)"
+  ARCH="$(uname -m)"
+  case "$OS" in
+    Linux) OS_NAME="linux" ;;
+    Darwin) OS_NAME="macos" ;;
+    *) die "unsupported OS: $OS" ;;
+  esac
+  case "$ARCH" in
+    x86_64|amd64) ARCH_NAME="x86_64" ;;
+    aarch64|arm64) ARCH_NAME="aarch64" ;;
+    *) die "unsupported architecture: $ARCH" ;;
+  esac
+  REPO_SLUG="${REX_SNIPPETS_REPO:-hellolib/rex-snippets}"
+  VERSION="${REX_SNIPPETS_VERSION:-latest}"
+  ASSET="rex-snippets-${OS_NAME}-${ARCH_NAME}"
+  if [ "$VERSION" = "latest" ]; then
+    BASE_URL="https://github.com/$REPO_SLUG/releases/latest/download"
+  else
+    BASE_URL="https://github.com/$REPO_SLUG/releases/download/$VERSION"
+  fi
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TMP_DIR"' EXIT
+  info "download $ASSET"
+  if ! curl -fsSL "$BASE_URL/$ASSET" -o "$TMP_DIR/$ASSET"; then
+    die "failed to download $BASE_URL/$ASSET (use --from-source to build locally)"
+  fi
+  if ! curl -fsSL "$BASE_URL/SHA256SUMS" -o "$TMP_DIR/SHA256SUMS"; then
+    die "failed to download $BASE_URL/SHA256SUMS; refusing to install an unverified binary"
+  fi
+  info "verify SHA256SUMS"
+  EXPECTED_HASH="$(awk -v asset="$ASSET" '$2 == asset { print tolower($1); exit }' "$TMP_DIR/SHA256SUMS")"
+  [ -n "$EXPECTED_HASH" ] || die "SHA256SUMS has no entry for $ASSET"
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(sha256sum "$TMP_DIR/$ASSET" | awk '{ print tolower($1) }')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL_HASH="$(shasum -a 256 "$TMP_DIR/$ASSET" | awk '{ print tolower($1) }')"
+  else
+    die "sha256sum or shasum is required to verify the release binary"
+  fi
+  [ "$ACTUAL_HASH" = "$EXPECTED_HASH" ] || die "checksum verification failed for $ASSET"
+  chmod 0755 "$TMP_DIR/$ASSET"
+  install_binary_atomic "$TMP_DIR/$ASSET"
 fi
 
 info "initialize rex-snippets data"
@@ -122,7 +167,11 @@ fi
 
 if [ "${REX_SNIPPETS_NO_RELOAD:-0}" != "1" ]; then
   if REX_CLI="$(find_rex_cli)"; then
-    "$REX_CLI" config reload >/dev/null 2>&1 || warn "rex config reload failed"
+    if "$REX_CLI" config check >/dev/null 2>&1; then
+      "$REX_CLI" config reload >/dev/null 2>&1 || warn "could not reload the running Rex server; it will load the config on next start"
+    else
+      warn "rex config check reported an issue; fix your config before using the plugin"
+    fi
   fi
 fi
 

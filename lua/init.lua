@@ -4,7 +4,8 @@
 --   require("rex-snippets").setup{}
 --
 -- setup options:
---   key             shortcut to toggle the panel (default "ctrl+alt+i")
+--   key             shortcut to toggle the panel
+--                   (default "cmd+alt+i" on macOS, "ctrl+alt+i" elsewhere)
 --   overlay_ratio   overlay width/height ratio (default 0.70)
 --   language        "auto" | "zh-CN" | "en-US" (default "auto")
 --   bin             path to the rex-snippets binary (default: $REX_SNIPPETS_BIN or
@@ -16,6 +17,7 @@ local active_opts = {}
 local PANEL_LABEL = "rex-snippets"
 local IS_WINDOWS = package.config:sub(1, 1) == "\\"
 local PATH_SEP = IS_WINDOWS and "\\" or "/"
+local MACOS = nil
 
 local function run_capture(argv)
   local ok, h = pcall(rex.exec.start, argv)
@@ -29,6 +31,19 @@ local function run_capture(argv)
     return nil
   end
   return r
+end
+
+local function is_macos()
+  if MACOS == nil then
+    MACOS = false
+    if not IS_WINDOWS then
+      local r = run_capture({ "uname", "-s" })
+      if r and type(r.stdout) == "string" then
+        MACOS = trim(r.stdout) == "Darwin"
+      end
+    end
+  end
+  return MACOS
 end
 
 local function trim(s)
@@ -152,6 +167,12 @@ local function runtime_dir()
   local xdg = getenv("XDG_RUNTIME_DIR")
   if xdg then
     return expand_home(xdg) .. "/rex-snippets"
+  end
+  -- macOS has no XDG_RUNTIME_DIR; $TMPDIR is already per-user, matching the
+  -- Rust fallback (std::env::temp_dir()).
+  local tmp = getenv("TMPDIR")
+  if tmp then
+    return (tmp:gsub("/+$", "")) .. "/rex-snippets-" .. current_uid()
   end
   return "/tmp/rex-snippets-" .. current_uid()
 end
@@ -322,6 +343,14 @@ local function sanitize_name(s)
   return (tostring(s):gsub("[^%w]", "-"))
 end
 
+local function short_hash(text)
+  local h = 5381
+  for i = 1, #text do
+    h = (h * 33 + text:byte(i)) % 4294967296
+  end
+  return string.format("%08x", h)
+end
+
 local function socket_path(session_id, window_id)
   local scope = sanitize_name(session_id)
   if window_id and window_id ~= "" then
@@ -330,7 +359,15 @@ local function socket_path(session_id, window_id)
   if IS_WINDOWS then
     return "\\\\.\\pipe\\rex-snippets-" .. sanitize_name(current_uid()) .. "-" .. scope
   end
-  return runtime_dir() .. "/" .. sanitize_name(current_uid()) .. "-" .. scope .. ".sock"
+  local dir = runtime_dir()
+  local uid = sanitize_name(current_uid())
+  local path = dir .. "/" .. uid .. "-" .. scope .. ".sock"
+  -- sockaddr_un.sun_path is 104 bytes on macOS/BSD (108 on Linux); fall back
+  -- to a short hashed scope when the readable name would not fit.
+  if #path > 100 then
+    path = dir .. "/" .. uid .. "-" .. short_hash(uid .. "-" .. scope) .. ".sock"
+  end
+  return path
 end
 
 local function find_panel(session_id, window_id)
@@ -506,7 +543,7 @@ function M.setup(opts)
   active_opts = opts
   local key = opts.key
   if key == nil then
-    key = "ctrl+alt+i"
+    key = is_macos() and "cmd+alt+i" or "ctrl+alt+i"
   end
   rex.action{
     name = "rex_snippets_open",

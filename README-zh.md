@@ -12,7 +12,7 @@
 
 ## 功能
 
-- 悬浮窗面板（`ctrl+alt+i` 开关），始终以居中浮层显示
+- 悬浮窗面板（macOS 用 `cmd+alt+i`，Linux 用 `ctrl+alt+i` 开关），始终以居中浮层显示
 - 按名称、标签、命令和备注搜索（`/`，`Ctrl+U` 清空）
 - 新建、编辑、删除 Snippet，带校验和删除确认
 - 表单内命令支持多行编辑（`Enter` 插入换行）
@@ -39,10 +39,21 @@
 ./install.sh --from-source
 ```
 
+从 GitHub 安装（Linux / macOS 会下载预编译产物并校验 `SHA256SUMS`）：
+
+```sh
+curl -fsSL https://github.com/hellolib/rex-snippets/releases/latest/download/install.sh | bash
+```
+
 安装脚本会复制 Lua 插件到 `~/.config/rex/rex-snippets/`，安装二进制
 `~/.local/bin/rex-snippets`，初始化数据目录，在 `~/.config/rex/init.lua` 写入
 managed `require("rex-snippets").setup{}` 块，并重载 Rex 配置。`rex-snippets init`
 （安装脚本也会调用）会把 Lua 插件嵌入二进制，再写出插件文件和标记块。
+
+macOS：安装方式与上面相同，release 里提供 `rex-snippets-macos-aarch64` 和
+`rex-snippets-macos-x86_64`；`./install.sh --from-source` 则用本地 Rust 工具链编译。
+如果 `rex` 不在 `PATH` 中，安装脚本和插件会回退到 `Rex Server.app` 自带的 CLI，
+默认快捷键是 `cmd+alt+i`。
 
 Windows 下使用 PowerShell 安装：
 
@@ -59,11 +70,12 @@ irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps
 
 ## 配置
 
-默认快捷键为 `ctrl+alt+i`。可在 `~/.config/rex/init.lua` 中覆盖：
+默认快捷键在 macOS 上是 `cmd+alt+i`，在 Linux 上是 `ctrl+alt+i`。可在
+`~/.config/rex/init.lua` 中覆盖：
 
 ```lua
 require("rex-snippets").setup{
-  key = "ctrl+alt+i",     -- 开关快捷键（false 关闭）
+  key = "cmd+alt+i",      -- macOS 用 cmd+alt+i，Linux 用 ctrl+alt+i（false 关闭）
   overlay_ratio = 0.70,   -- 面板宽高占窗口比例
   language = "auto",      -- "auto"、"zh-CN" 或 "en-US"
 }
@@ -81,7 +93,8 @@ require("rex-snippets").setup{
 
 ## 使用
 
-使用 `ctrl+alt+i` 或 `rex_snippets_open` 动作打开面板。顶栏按钮包括：新建（`+`）、
+使用 `ctrl+alt+i`（Linux）/ `cmd+alt+i`（macOS）或 `rex_snippets_open` 动作打开面板。
+顶栏按钮包括：新建（`+`）、
 设置、搜索；宽屏显示图标+文字，窄屏折叠为图标。右下角的关于按钮使用简单的 `i` 符号，
 显示版本号、仓库链接和可滚动的使用帮助。
 

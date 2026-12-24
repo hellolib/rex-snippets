@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- macOS support: default shortcut `cmd+alt+i`, bundled `Rex Server.app` CLI
+  fallback, `$TMPDIR`-based runtime dir with short hashed socket paths,
+  blocking accepted sockets (BSD `O_NONBLOCK` inheritance), release-binary
+  downloads via `install.sh` with `SHA256SUMS` verification
+
 - Windows support: platform abstraction layer with Unix socket / named pipe IPC,
   flock / LockFileEx data locking, atomic write via MoveFileExW, and
   SetConsoleCtrlHandler shutdown handling

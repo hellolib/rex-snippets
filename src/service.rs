@@ -2,7 +2,6 @@
 
 use crate::paths::Paths;
 use crate::platform::current;
-use std::path::Path;
 
 pub const INIT_LUA_START: &str = "-- >>> rex-snippets managed load >>>";
 pub const INIT_LUA_END: &str = "-- <<< rex-snippets managed load <<<";
@@ -157,7 +156,7 @@ mod tests {
 
     #[test]
     fn embedded_plugin_lua_matches_repo_files() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("lua");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lua");
         assert_eq!(
             PLUGIN_INIT_LUA,
             std::fs::read_to_string(root.join("init.lua")).unwrap()

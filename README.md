@@ -13,7 +13,7 @@ Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
 ## Features
 
-- Floating overlay panel (`ctrl+alt+i` to toggle); always a centered overlay
+- Floating overlay panel (`cmd+alt+i` on macOS, `ctrl+alt+i` on Linux to toggle); always a centered overlay
 - Search across name, tags, command and notes (`/`, `Ctrl+U` clears)
 - Create, edit and delete snippets with validation and delete confirmation
 - Multi-line command editor in the form (`Enter` inserts a newline)
@@ -43,11 +43,24 @@ From a checkout:
 ./install.sh --from-source
 ```
 
+From GitHub (Linux and macOS download a release binary and verify it against
+`SHA256SUMS`):
+
+```sh
+curl -fsSL https://github.com/hellolib/rex-snippets/releases/latest/download/install.sh | bash
+```
+
 The installer copies the Lua plugin to `~/.config/rex/rex-snippets/`, installs
 `~/.local/bin/rex-snippets`, creates the data directory, adds a managed
 `require("rex-snippets").setup{}` block to `~/.config/rex/init.lua`, and reloads
 the Rex config. `rex-snippets init` (also run by the installer) embeds the Lua
 plugin in the binary and writes both the plugin files and the marker block.
+
+macOS: install the same way as above. Releases ship `rex-snippets-macos-aarch64`
+and `rex-snippets-macos-x86_64` binaries; `./install.sh --from-source` builds
+with a local Rust toolchain instead. If `rex` is not on `PATH`, the installer and
+the plugin fall back to the CLI bundled in `Rex Server.app`, and the default
+shortcut is `cmd+alt+i`.
 
 On Windows use PowerShell:
 
@@ -64,12 +77,12 @@ irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps
 
 ## Configuration
 
-Default shortcut is `ctrl+alt+i` on Linux. Overrides in
+Default shortcut is `cmd+alt+i` on macOS and `ctrl+alt+i` on Linux. Overrides in
 `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-snippets").setup{
-  key = "ctrl+alt+i",     -- toggle shortcut (false to disable)
+  key = "cmd+alt+i",      -- macOS: cmd+alt+i, Linux: ctrl+alt+i (false to disable)
   overlay_ratio = 0.70,   -- panel width/height share of the window
   language = "auto",      -- "auto", "zh-CN", or "en-US"
 }
@@ -88,7 +101,8 @@ Icons: the panel uses text-only Unicode symbols (`↵`, `⏵`, `✎`, `×`, `⌕
 
 ## Usage
 
-Open the panel with `ctrl+alt+i` or the `rex_snippets_open` action. Header
+Open the panel with `ctrl+alt+i` (Linux) / `cmd+alt+i` (macOS) or the
+`rex_snippets_open` action. Header
 buttons: New (`+`), Settings and Search; buttons show labels on wide panels and
 collapse to icons on narrow panels. The About button at the bottom-right uses a
 simple `i` symbol and shows the version, repository link and scrollable help.
