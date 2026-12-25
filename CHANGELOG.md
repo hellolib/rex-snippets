@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- macOS support: default shortcut `cmd+alt+i`, bundled `Rex Server.app` CLI
+- Sidecar / overlay panel layouts matching rex-ssh: `panel_layout`, `panel_ratio`,
+  header Layout button and `l` shortcut, settings layout row with conditional ratio
+  field, bridge `switch_layout` rebuilds the panel as a split or a floating layer
+- Empty-state text matches rex-ssh: `还没有 Snippet。` / `未选择 Snippet`
+- macOS support: default shortcut `cmd+option+i`, bundled `Rex Server.app` CLI
   fallback, `$TMPDIR`-based runtime dir with short hashed socket paths,
   blocking accepted sockets (BSD `O_NONBLOCK` inheritance), release-binary
   downloads via `install.sh` with `SHA256SUMS` verification

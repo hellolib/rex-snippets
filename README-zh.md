@@ -6,13 +6,14 @@
   <a href="README.md">English</a> | <a href="README-zh.md">中文</a>
 </p>
 
-[Rex](https://superlogical.com/rex/) 的 Snippet 管理插件。它提供一个悬浮窗面板，
-用来保存常用命令，支持搜索、新建 / 编辑 / 删除、插入到聚焦终端以及立即运行。
+[Rex](https://superlogical.com/rex/) 的 Snippet 管理插件。它提供一个面板（侧边栏或浮层，
+布局与 rex-ssh 一致），用来保存常用命令，支持搜索、新建 / 编辑 / 删除、插入到聚焦终端以及立即运行。
 由 Lua 插件入口、Rust 桥接进程和 ratatui TUI 组成。
 
 ## 功能
 
-- 悬浮窗面板（macOS 用 `cmd+alt+i`，Linux 用 `ctrl+alt+i` 开关），始终以居中浮层显示
+- 面板支持侧边栏 / 浮层两种布局（macOS 用 `cmd+option+i`，Linux 用 `ctrl+alt+i` 开关），
+  顶栏「布局」按钮或 `l` 键切换；侧边栏停靠在终端旁边，浮层居中显示
 - 按名称、标签、命令和备注搜索（`/`，`Ctrl+U` 清空）
 - 新建、编辑、删除 Snippet，带校验和删除确认
 - 表单内命令支持多行编辑（`Enter` 插入换行）
@@ -20,7 +21,7 @@
 - 选中或鼠标悬浮时显示行尾操作：`↵ 插入`、`⏵ 运行`、`✎ 编辑`、`× 删除`；
   双击行可直接插入
 - 标签在列表中跟在名称后面以暗色 `#tag` 展示，详情中同样展示
-- 设置：悬浮窗比例（0.05–0.90）、语言、删除前确认
+- 设置：面板布局（侧边栏 / 浮层）、侧边栏比例或悬浮窗比例（0.05–0.90）、语言、删除前确认
 - 关于弹窗（`?` 或右下角 `i`）：显示版本号、GitHub 仓库链接和可滚动的使用帮助
 - 鼠标与键盘操作（点击、悬浮、滚轮、`PgUp`/`PgDn`、弹窗）
 - 中英双语界面（`en-US` / `zh-CN`），纯 JSON 存储：
@@ -53,7 +54,7 @@ managed `require("rex-snippets").setup{}` 块，并重载 Rex 配置。`rex-snip
 macOS：安装方式与上面相同，release 里提供 `rex-snippets-macos-aarch64` 和
 `rex-snippets-macos-x86_64`；`./install.sh --from-source` 则用本地 Rust 工具链编译。
 如果 `rex` 不在 `PATH` 中，安装脚本和插件会回退到 `Rex Server.app` 自带的 CLI，
-默认快捷键是 `cmd+alt+i`。
+默认快捷键是 `cmd+option+i`。
 
 Windows 下使用 PowerShell 安装：
 
@@ -70,13 +71,15 @@ irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps
 
 ## 配置
 
-默认快捷键在 macOS 上是 `cmd+alt+i`，在 Linux 上是 `ctrl+alt+i`。可在
+默认快捷键在 macOS 上是 `cmd+option+i`，在 Linux 上是 `ctrl+alt+i`。可在
 `~/.config/rex/init.lua` 中覆盖：
 
 ```lua
 require("rex-snippets").setup{
-  key = "cmd+alt+i",      -- macOS 用 cmd+alt+i，Linux 用 ctrl+alt+i（false 关闭）
-  overlay_ratio = 0.70,   -- 面板宽高占窗口比例
+  key = "cmd+option+i",      -- macOS 用 cmd+option+i，Linux 用 ctrl+alt+i（false 关闭）
+  panel_layout = "overlay",  -- "sidecar" 侧边栏 | "overlay" 浮层（默认 overlay）
+  panel_ratio = 0.30,        -- 侧边栏宽度占比（panel_layout = "sidecar" 时生效）
+  overlay_ratio = 0.70,      -- 浮层宽高占窗口比例（panel_layout = "overlay" 时生效）
   language = "auto",      -- "auto"、"zh-CN" 或 "en-US"
 }
 ```
@@ -93,8 +96,8 @@ require("rex-snippets").setup{
 
 ## 使用
 
-使用 `ctrl+alt+i`（Linux）/ `cmd+alt+i`（macOS）或 `rex_snippets_open` 动作打开面板。
-顶栏按钮包括：新建（`+`）、
+使用 `ctrl+alt+i`（Linux）/ `cmd+option+i`（macOS）或 `rex_snippets_open` 动作打开面板。
+顶栏按钮包括：新建（`+`）、布局、
 设置、搜索；宽屏显示图标+文字，窄屏折叠为图标。右下角的关于按钮使用简单的 `i` 符号，
 显示版本号、仓库链接和可滚动的使用帮助。
 

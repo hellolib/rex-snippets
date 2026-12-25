@@ -5,7 +5,9 @@
 --
 -- setup options:
 --   key             shortcut to toggle the panel
---                   (default "cmd+alt+i" on macOS, "ctrl+alt+i" elsewhere)
+--                   (default "cmd+option+i" on macOS, "ctrl+alt+i" elsewhere)
+--   panel_layout    "sidecar" | "overlay" (default "overlay")
+--   panel_ratio     sidecar width ratio when panel_layout = "sidecar" (default 0.30)
 --   overlay_ratio   overlay width/height ratio (default 0.70)
 --   language        "auto" | "zh-CN" | "en-US" (default "auto")
 --   bin             path to the rex-snippets binary (default: $REX_SNIPPETS_BIN or
@@ -241,6 +243,10 @@ local function rex_bin()
       "/usr/local/bin/rex",
       "/opt/homebrew/bin/rex",
       "/usr/bin/rex",
+      -- On macOS the server app is launched with a minimal PATH that may not
+      -- include its bundled CLI; fall back to the app bundle like rex-ssh does.
+      home_dir()
+        .. "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
     }
   end
   for _, candidate in ipairs(candidates) do
@@ -292,16 +298,66 @@ local function clamp_ratio(value, default)
   return ratio
 end
 
-local function effective_overlay_ratio(opts)
-  local file_patch = read_json_file(data_dir() .. "/settings.json")
+local function settings_file_patch()
+  local data = read_json_file(data_dir() .. "/settings.json")
+  local patch = {}
+  for _, field in ipairs({
+    "panel_layout",
+    "panel_ratio",
+    "overlay_ratio",
+    "language",
+    "confirm_delete",
+  }) do
+    if data[field] ~= nil then
+      patch[field] = data[field]
+    end
+  end
+  return patch
+end
+
+local function setup_patch(opts)
+  local patch = {}
+  for _, field in ipairs({
+    "panel_layout",
+    "panel_ratio",
+    "overlay_ratio",
+    "language",
+    "confirm_delete",
+  }) do
+    if opts[field] ~= nil then
+      patch[field] = opts[field]
+    end
+  end
+  return patch
+end
+
+local function effective_layout(opts)
+  local file_patch = settings_file_patch()
+  local layout = "overlay"
+  local ratio = 0.30
   local overlay_ratio = 0.70
+  if opts.panel_layout ~= nil then
+    layout = opts.panel_layout
+  end
+  if file_patch.panel_layout ~= nil then
+    layout = file_patch.panel_layout
+  end
+  if opts.panel_ratio ~= nil then
+    ratio = clamp_ratio(opts.panel_ratio, 0.30)
+  end
+  if file_patch.panel_ratio ~= nil then
+    ratio = clamp_ratio(file_patch.panel_ratio, 0.30)
+  end
   if opts.overlay_ratio ~= nil then
     overlay_ratio = clamp_ratio(opts.overlay_ratio, 0.70)
   end
   if file_patch.overlay_ratio ~= nil then
     overlay_ratio = clamp_ratio(file_patch.overlay_ratio, 0.70)
   end
-  return overlay_ratio
+  if layout ~= "sidecar" and layout ~= "overlay" then
+    layout = "overlay"
+  end
+  return layout, ratio, overlay_ratio
 end
 
 local function overlay_bounds(ratio)
@@ -490,16 +546,14 @@ function M.open_panel(ctx, opts)
     return true
   end
   local sock = socket_path(session_id, window_id)
-  local setup_json = rex.json.encode({
-    overlay_ratio = opts.overlay_ratio,
-  })
+  local setup_json = rex.json.encode(setup_patch(opts))
   if not ensure_bridge(opts, ctx, session_id, window_id, sock, setup_json) then
     return false
   end
   if find_panel(session_id, window_id) then
     return true
   end
-  local overlay_ratio = effective_overlay_ratio(opts)
+  local layout_name, ratio, overlay_ratio = effective_layout(opts)
   local layout = panel_layout_node(opts, setup_json, sock)
   -- Rex 1.x rejects session.new_layer with 409 when the session is empty.
   if not session_has_windows(session_id) then
@@ -516,20 +570,40 @@ function M.open_panel(ctx, opts)
     end
     return true
   end
-  local created, err = rex.call("session.new_layer", {
-    session_id = session_id,
-    bounds = overlay_bounds(overlay_ratio),
-    focus = true,
-    layout = layout,
-  })
-  if not created then
-    rex.call("session.attach", { session_id = session_id })
+  local created, err
+  if layout_name == "overlay" then
     created, err = rex.call("session.new_layer", {
       session_id = session_id,
       bounds = overlay_bounds(overlay_ratio),
       focus = true,
       layout = layout,
     })
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_layer", {
+        session_id = session_id,
+        bounds = overlay_bounds(overlay_ratio),
+        focus = true,
+        layout = layout,
+      })
+    end
+  else
+    local params = {
+      session_id = session_id,
+      direction = "horizontal",
+      side = "before",
+      ratio = ratio,
+      focus = true,
+      layout = layout,
+    }
+    if ctx and ctx.block_id and ctx.block_id ~= "" then
+      params.anchor_id = ctx.block_id
+    end
+    created, err = rex.call("session.new_split", params)
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_split", params)
+    end
   end
   if not created then
     rex.log("rex-snippets: failed to open panel: " .. tostring(err))
@@ -543,7 +617,7 @@ function M.setup(opts)
   active_opts = opts
   local key = opts.key
   if key == nil then
-    key = is_macos() and "cmd+alt+i" or "ctrl+alt+i"
+    key = is_macos() and "cmd+option+i" or "ctrl+alt+i"
   end
   rex.action{
     name = "rex_snippets_open",

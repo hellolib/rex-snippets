@@ -68,6 +68,18 @@ local function get_view()
   return nil
 end
 
+local function find_window(view, window_id)
+  if not view or not window_id or window_id == "" then
+    return nil
+  end
+  for _, w in ipairs(view.windows or {}) do
+    if w.window_id == window_id then
+      return w
+    end
+  end
+  return nil
+end
+
 local function find_panel(view)
   if not view then
     return nil
@@ -214,34 +226,82 @@ local function panel_layout_node(setup)
 end
 
 function actions.switch_layout(params)
-  -- The panel is always a floating overlay; "switch_layout" now only rebuilds
-  -- it when the overlay ratio changes.
+  local layout = params.layout or "overlay"
+  if layout ~= "sidecar" and layout ~= "overlay" then
+    return nil, "err.invalid_layout", { layout = tostring(layout) }
+  end
   local function clamp(v, default)
     v = tonumber(v) or default
     if v < 0.05 then v = 0.05 end
     if v > 0.90 then v = 0.90 end
     return v
   end
+  local ratio = clamp(params.ratio, 0.30)
   local overlay_ratio = clamp(params.overlay_ratio, 0.70)
 
   local view = get_view()
   local old = find_panel(view)
+  local old_id = old and old.block_id or nil
+  local anchor_id = nil
+  if old then
+    -- Choose an anchor block in the old panel's window (excluding the panel).
+    local w = old.window or find_window(view, old.window_id)
+    if w then
+      if w.focused_block_id and w.focused_block_id ~= old_id then
+        anchor_id = w.focused_block_id
+      end
+      if not anchor_id then
+        for _, layer in ipairs(w.layers or {}) do
+          for _, b in ipairs(layer.blocks or {}) do
+            if b.block_id ~= old_id then
+              anchor_id = b.block_id
+              break
+            end
+          end
+          if anchor_id then
+            break
+          end
+        end
+      end
+    end
+  end
+
   local new_layout = panel_layout_node(setup_json)
-  local off = (1 - overlay_ratio) / 2
-  local created, err = rex.call("session.new_layer", {
-    session_id = session_id,
-    bounds = { off, off, overlay_ratio, overlay_ratio },
-    focus = true,
-    layout = new_layout,
-  })
-  if not created then
-    rex.call("session.attach", { session_id = session_id })
+  local created, err
+  if layout == "overlay" then
+    local off = (1 - overlay_ratio) / 2
     created, err = rex.call("session.new_layer", {
       session_id = session_id,
       bounds = { off, off, overlay_ratio, overlay_ratio },
       focus = true,
       layout = new_layout,
     })
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_layer", {
+        session_id = session_id,
+        bounds = { off, off, overlay_ratio, overlay_ratio },
+        focus = true,
+        layout = new_layout,
+      })
+    end
+  else
+    local p = {
+      session_id = session_id,
+      direction = "horizontal",
+      side = "before",
+      ratio = ratio,
+      focus = true,
+      layout = new_layout,
+    }
+    if anchor_id then
+      p.anchor_id = anchor_id
+    end
+    created, err = rex.call("session.new_split", p)
+    if not created then
+      rex.call("session.attach", { session_id = session_id })
+      created, err = rex.call("session.new_split", p)
+    end
   end
   if type(created) ~= "table" or type(created.block_ids) ~= "table" or not created.block_ids[1] then
     return nil, "err.create_panel_failed", { error = tostring(err or "") }
@@ -251,7 +311,7 @@ function actions.switch_layout(params)
     -- Let the old panel receive this response before closing its block.
     pending_close = { info = old, ticks = 1 }
   end
-  return { ok = true, layout = "overlay", panel_block_id = panel_block_id }
+  return { ok = true, layout = layout, panel_block_id = panel_block_id }
 end
 
 function actions.close_panel()

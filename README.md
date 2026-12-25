@@ -7,13 +7,14 @@
 </p>
 
 Snippet manager plugin for [Rex](https://superlogical.com/rex/). It adds a
-floating overlay panel for saving reusable commands, with search, create /
-edit / delete, insert into the focused terminal and run immediately.
+panel (sidecar or overlay, same layout model as rex-ssh) for saving reusable
+commands, with search, create / edit / delete, insert into the focused terminal
+and run immediately.
 Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
 ## Features
 
-- Floating overlay panel (`cmd+alt+i` on macOS, `ctrl+alt+i` on Linux to toggle); always a centered overlay
+- Sidecar or overlay panel (`cmd+option+i` on macOS, `ctrl+alt+i` on Linux to toggle); switch with the header Layout button or `l`; sidecar docks beside the terminal, overlay floats centered
 - Search across name, tags, command and notes (`/`, `Ctrl+U` clears)
 - Create, edit and delete snippets with validation and delete confirmation
 - Multi-line command editor in the form (`Enter` inserts a newline)
@@ -22,7 +23,7 @@ Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 - Row actions on the selected or hovered row: `↵ 插入`, `⏵ 运行`, `✎ 编辑`,
   `× 删除`; double-click a row to insert
 - Tags shown after the name as muted `#tag` labels in the list and detail
-- Settings: overlay ratio (0.05–0.90), language, confirm before delete
+- Settings: panel layout (sidecar / overlay), sidecar ratio or overlay ratio (0.05–0.90), language, confirm before delete
 - About dialog (`?` or the bottom-right `i`): version, GitHub repository link
   and scrollable usage help
 - Mouse and keyboard support (click, hover, wheel, `PgUp`/`PgDn`, modals)
@@ -60,7 +61,7 @@ macOS: install the same way as above. Releases ship `rex-snippets-macos-aarch64`
 and `rex-snippets-macos-x86_64` binaries; `./install.sh --from-source` builds
 with a local Rust toolchain instead. If `rex` is not on `PATH`, the installer and
 the plugin fall back to the CLI bundled in `Rex Server.app`, and the default
-shortcut is `cmd+alt+i`.
+shortcut is `cmd+option+i`.
 
 On Windows use PowerShell:
 
@@ -77,13 +78,15 @@ irm https://github.com/hellolib/rex-snippets/releases/latest/download/install.ps
 
 ## Configuration
 
-Default shortcut is `cmd+alt+i` on macOS and `ctrl+alt+i` on Linux. Overrides in
+Default shortcut is `cmd+option+i` on macOS and `ctrl+alt+i` on Linux. Overrides in
 `~/.config/rex/init.lua`:
 
 ```lua
 require("rex-snippets").setup{
-  key = "cmd+alt+i",      -- macOS: cmd+alt+i, Linux: ctrl+alt+i (false to disable)
-  overlay_ratio = 0.70,   -- panel width/height share of the window
+  key = "cmd+option+i",      -- macOS: cmd+option+i, Linux: ctrl+alt+i (false to disable)
+  panel_layout = "overlay",  -- "sidecar" | "overlay" (default overlay)
+  panel_ratio = 0.30,        -- sidecar width ratio (panel_layout = "sidecar")
+  overlay_ratio = 0.70,      -- overlay width/height share of the window
   language = "auto",      -- "auto", "zh-CN", or "en-US"
 }
 ```
@@ -101,9 +104,9 @@ Icons: the panel uses text-only Unicode symbols (`↵`, `⏵`, `✎`, `×`, `⌕
 
 ## Usage
 
-Open the panel with `ctrl+alt+i` (Linux) / `cmd+alt+i` (macOS) or the
+Open the panel with `ctrl+alt+i` (Linux) / `cmd+option+i` (macOS) or the
 `rex_snippets_open` action. Header
-buttons: New (`+`), Settings and Search; buttons show labels on wide panels and
+buttons: New (`+`), Layout, Settings and Search; buttons show labels on wide panels and
 collapse to icons on narrow panels. The About button at the bottom-right uses a
 simple `i` symbol and shows the version, repository link and scrollable help.
 

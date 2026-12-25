@@ -2,8 +2,9 @@
 //! Lua plugin passes in (`REX_SNIPPETS_SETUP`), the data-dir file overrides
 //! them, and the panel edits the file.
 //!
-//! The panel is always a floating overlay, so there is no layout switch; the
-//! only geometry setting is `overlay_ratio`.
+//! Layout follows rex-ssh: `panel_layout` is `sidecar` or `overlay`; the
+//! matching geometry setting is `panel_ratio` (sidecar) or `overlay_ratio`
+//! (overlay).
 
 use crate::model::SettingsFile;
 use crate::paths::Paths;
@@ -13,6 +14,8 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct SetupPatch {
+    pub panel_layout: Option<String>,
+    pub panel_ratio: Option<f64>,
     pub overlay_ratio: Option<f64>,
     pub language: Option<String>,
     pub confirm_delete: Option<bool>,
@@ -20,6 +23,8 @@ pub struct SetupPatch {
 
 #[derive(Debug, Clone)]
 pub struct EffectiveSettings {
+    pub panel_layout: String,
+    pub panel_ratio: f64,
     pub overlay_ratio: f64,
     pub language: String,
     pub confirm_delete: bool,
@@ -28,6 +33,8 @@ pub struct EffectiveSettings {
 impl Default for EffectiveSettings {
     fn default() -> Self {
         Self {
+            panel_layout: "overlay".to_string(),
+            panel_ratio: 0.30,
             overlay_ratio: 0.70,
             language: "auto".to_string(),
             confirm_delete: true,
@@ -38,6 +45,12 @@ impl Default for EffectiveSettings {
 impl EffectiveSettings {
     pub fn resolve(setup: &SetupPatch, file: &SettingsFile) -> Self {
         let mut out = EffectiveSettings::default();
+        if let Some(v) = &setup.panel_layout {
+            out.panel_layout = normalize_layout(v);
+        }
+        if let Some(v) = setup.panel_ratio {
+            out.panel_ratio = clamp_ratio(v, 0.30);
+        }
         if let Some(v) = setup.overlay_ratio {
             out.overlay_ratio = clamp_ratio(v, 0.70);
         }
@@ -48,6 +61,12 @@ impl EffectiveSettings {
             out.confirm_delete = v;
         }
         // File settings win over setup{}.
+        if let Some(v) = &file.panel_layout {
+            out.panel_layout = normalize_layout(v);
+        }
+        if let Some(v) = file.panel_ratio {
+            out.panel_ratio = clamp_ratio(v, 0.30);
+        }
         if let Some(v) = file.overlay_ratio {
             out.overlay_ratio = clamp_ratio(v, 0.70);
         }
@@ -58,6 +77,15 @@ impl EffectiveSettings {
             out.confirm_delete = v;
         }
         out
+    }
+}
+
+fn normalize_layout(raw: &str) -> String {
+    let v = raw.trim().to_ascii_lowercase();
+    if v == "sidecar" {
+        "sidecar".to_string()
+    } else {
+        "overlay".to_string()
     }
 }
 
@@ -100,6 +128,8 @@ pub fn setup_patch_from_env() -> SetupPatch {
 /// Persist a full settings file from the panel's settings modal.
 pub fn save_effective(paths: &Paths, eff: &EffectiveSettings) -> Result<(), String> {
     let mut file = storage::load_settings(paths).unwrap_or_default();
+    file.panel_layout = Some(eff.panel_layout.clone());
+    file.panel_ratio = Some(eff.panel_ratio);
     file.overlay_ratio = Some(eff.overlay_ratio);
     file.language = Some(eff.language.clone());
     file.confirm_delete = Some(eff.confirm_delete);
@@ -156,9 +186,33 @@ mod tests {
     fn ratios_are_clamped() {
         let setup = SetupPatch {
             overlay_ratio: Some(5.0),
+            panel_ratio: Some(0.01),
             ..Default::default()
         };
         let eff = EffectiveSettings::resolve(&setup, &SettingsFile::default());
         assert!((eff.overlay_ratio - 0.90).abs() < f64::EPSILON);
+        assert!((eff.panel_ratio - 0.05).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn layout_defaults_to_overlay_and_accepts_sidecar() {
+        let eff = EffectiveSettings::resolve(&SetupPatch::default(), &SettingsFile::default());
+        assert_eq!(eff.panel_layout, "overlay");
+        let setup = SetupPatch {
+            panel_layout: Some("sidecar".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            EffectiveSettings::resolve(&setup, &SettingsFile::default()).panel_layout,
+            "sidecar"
+        );
+        let file = SettingsFile {
+            panel_layout: Some("weird".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            EffectiveSettings::resolve(&SetupPatch::default(), &file).panel_layout,
+            "overlay"
+        );
     }
 }

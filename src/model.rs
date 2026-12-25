@@ -37,6 +37,10 @@ impl Default for SnippetsFile {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SettingsFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_layout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_ratio: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_ratio: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,

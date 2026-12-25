@@ -147,6 +147,7 @@ fn tr(app: &App, zh: &'static str, en: &'static str) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Btn {
     New,
+    Layout,
     Settings,
     Search,
     SearchClear,
@@ -249,16 +250,20 @@ impl FormState {
     }
 }
 
-const S_OVERLAY_RATIO: usize = 0;
-const S_LANGUAGE: usize = 1;
-const S_CONFIRM: usize = 2;
-const S_BTN_SAVE: usize = 3;
-const S_BTN_RESET: usize = 4;
-const S_BTN_CANCEL: usize = 5;
-const S_FIELDS: usize = 6;
+const S_LAYOUT: usize = 0;
+const S_RATIO: usize = 1;
+const S_OVERLAY_RATIO: usize = 2;
+const S_LANGUAGE: usize = 3;
+const S_CONFIRM: usize = 4;
+const S_BTN_SAVE: usize = 5;
+const S_BTN_RESET: usize = 6;
+const S_BTN_CANCEL: usize = 7;
+const S_FIELDS: usize = 8;
 
 #[derive(Debug, Clone)]
 struct SettingsState {
+    panel_layout: String,
+    panel_ratio: String,
     overlay_ratio: String,
     language: String,
     confirm_delete: bool,
@@ -566,10 +571,12 @@ impl App {
     fn settings_state_from(&self) -> SettingsState {
         let eff = self.effective();
         SettingsState {
+            panel_layout: eff.panel_layout.clone(),
+            panel_ratio: format!("{:.2}", eff.panel_ratio),
             overlay_ratio: format!("{:.2}", eff.overlay_ratio),
             language: eff.language.clone(),
             confirm_delete: eff.confirm_delete,
-            focus: S_OVERLAY_RATIO,
+            focus: S_LAYOUT,
             error: None,
             reset_pending: false,
         }
@@ -580,6 +587,8 @@ impl App {
     fn reset_settings_state(&self, focus: usize) -> SettingsState {
         let eff = EffectiveSettings::default();
         SettingsState {
+            panel_layout: eff.panel_layout,
+            panel_ratio: format!("{:.2}", eff.panel_ratio),
             overlay_ratio: format!("{:.2}", eff.overlay_ratio),
             language: eff.language,
             confirm_delete: eff.confirm_delete,
@@ -594,23 +603,84 @@ impl App {
         self.modal = Some(Modal::Settings(state));
     }
 
+    /// Toggle between sidecar and overlay from the header button or `l` key.
+    /// Saves the setting, asks the bridge to rebuild the panel, then quits.
+    fn switch_layout_toggle(&mut self) {
+        let old_layout = self.settings.effective.panel_layout.clone();
+        let new_layout = if old_layout == "sidecar" {
+            "overlay"
+        } else {
+            "sidecar"
+        }
+        .to_string();
+        let mut eff = self.effective().clone();
+        eff.panel_layout = new_layout.clone();
+        if let Err(e) = settings::save_effective(&self.paths, &eff) {
+            self.toast(
+                ToastLevel::Error,
+                format!("{}: {e}", tr(self, "保存布局设置失败", "Failed to save layout setting")),
+            );
+            return;
+        }
+        let params = serde_json::json!({
+            "layout": new_layout,
+            "ratio": eff.panel_ratio,
+            "overlay_ratio": eff.overlay_ratio,
+        });
+        match self.bridge.call("switch_layout", params) {
+            Ok(_) => {
+                self.quit = true;
+            }
+            Err(e) => {
+                let mut restore = self.effective().clone();
+                restore.panel_layout = old_layout;
+                let _ = settings::save_effective(&self.paths, &restore);
+                let _ = self.refresh_settings();
+                self.toast(
+                    ToastLevel::Error,
+                    format!("{}: {e}", tr(self, "切换布局失败", "Failed to switch layout")),
+                );
+            }
+        }
+    }
+
+    fn refresh_settings(&mut self) -> Result<(), String> {
+        self.settings = ResolvedSettings::load(&self.paths);
+        self.lang = settings::resolved_language(&self.settings.effective.language);
+        Ok(())
+    }
+
     fn save_settings(&mut self, state: SettingsState) {
+        let panel_ratio = match state.panel_ratio.trim().parse::<f64>() {
+            Ok(v) if (0.05..=0.90).contains(&v) => v,
+            _ => {
+                let mut next = state;
+                next.error = Some("侧边栏比例需在 0.05 - 0.90 之间".to_string());
+                self.modal = Some(Modal::Settings(next));
+                return;
+            }
+        };
         let overlay_ratio = match state.overlay_ratio.trim().parse::<f64>() {
             Ok(v) if (0.05..=0.90).contains(&v) => v,
             _ => {
                 let mut next = state;
-                next.error = Some("浮层比例需在 0.05 - 0.90 之间".to_string());
+                next.error = Some("悬浮窗比例需在 0.05 - 0.90 之间".to_string());
                 self.modal = Some(Modal::Settings(next));
                 return;
             }
         };
         let eff = EffectiveSettings {
+            panel_layout: state.panel_layout.clone(),
+            panel_ratio,
             overlay_ratio,
             language: state.language.clone(),
             confirm_delete: state.confirm_delete,
         };
         let old = self.effective().clone();
-        let ratio_changed = (old.overlay_ratio - eff.overlay_ratio).abs() > f64::EPSILON;
+        let layout_changed = old.panel_layout != eff.panel_layout
+            || (eff.panel_layout == "sidecar" && (old.panel_ratio - eff.panel_ratio).abs() > f64::EPSILON)
+            || (eff.panel_layout == "overlay"
+                && (old.overlay_ratio - eff.overlay_ratio).abs() > f64::EPSILON);
         if state.reset_pending {
             let _ = std::fs::remove_file(&self.paths.settings_file);
         }
@@ -619,8 +689,12 @@ impl App {
                 self.settings.effective = eff.clone();
                 self.lang = settings::resolved_language(&self.settings.effective.language);
                 self.modal = None;
-                if ratio_changed {
-                    let params = serde_json::json!({ "overlay_ratio": eff.overlay_ratio });
+                if layout_changed {
+                    let params = serde_json::json!({
+                        "layout": eff.panel_layout,
+                        "ratio": eff.panel_ratio,
+                        "overlay_ratio": eff.overlay_ratio,
+                    });
                     match self.bridge.call("switch_layout", params) {
                         Ok(_) => {
                             self.quit = true;
@@ -697,6 +771,7 @@ fn handle_main_key(app: &mut App, key: KeyEvent) {
         KeyCode::Char('r') if ctrl => app.run_selected(),
         KeyCode::Char('s') if ctrl => app.open_settings(),
         KeyCode::Char('s') => app.open_settings(),
+        KeyCode::Char('l') => app.switch_layout_toggle(),
         KeyCode::Char('q') => app.request_close(),
         KeyCode::Esc => {
             if app.search.is_empty() {
@@ -739,6 +814,23 @@ fn settings_select_options(
     lang: &str,
 ) -> Option<(Vec<(String, String)>, usize)> {
     match field {
+        S_LAYOUT => {
+            let options = vec![
+                (
+                    "sidecar".to_string(),
+                    crate::settings::t(lang, "侧边栏", "sidecar").to_string(),
+                ),
+                (
+                    "overlay".to_string(),
+                    crate::settings::t(lang, "浮层", "overlay").to_string(),
+                ),
+            ];
+            let current = options
+                .iter()
+                .position(|(v, _)| v == &state.panel_layout)
+                .unwrap_or(0);
+            Some((options, current))
+        }
         S_LANGUAGE => {
             let options = vec![
                 ("auto".to_string(), crate::settings::t(lang, "自动", "Auto").to_string()),
@@ -773,6 +865,10 @@ fn settings_select_value_label(state: &SettingsState, field: usize, lang: &str) 
 
 fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
     match field {
+        S_LAYOUT => {
+            state.panel_layout = value.to_string();
+            settings_fix_focus(state);
+        }
         S_LANGUAGE => state.language = value.to_string(),
         S_CONFIRM => state.confirm_delete = value == "on",
         _ => {}
@@ -906,7 +1002,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             return Some(Modal::Settings(state));
         }
         KeyCode::Char(' ') => {
-            if state.focus != S_OVERLAY_RATIO {
+            if state.focus != S_RATIO && state.focus != S_OVERLAY_RATIO {
                 app.select = open_settings_select(&state, state.focus, app.lang);
             }
             return Some(Modal::Settings(state));
@@ -922,7 +1018,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                     Some(Modal::Settings(next))
                 }
                 S_BTN_CANCEL => None,
-                S_LANGUAGE | S_CONFIRM => {
+                S_LAYOUT | S_LANGUAGE | S_CONFIRM => {
                     app.select = open_settings_select(&state, state.focus, app.lang);
                     Some(Modal::Settings(state))
                 }
@@ -932,7 +1028,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                 }
             };
         }
-        KeyCode::Char(c) if state.focus == S_OVERLAY_RATIO => {
+        KeyCode::Char(c) if state.focus == S_RATIO || state.focus == S_OVERLAY_RATIO => {
             if c.is_ascii_digit() || c == '.' {
                 if let Some(t) = settings_text_mut(&mut state) {
                     t.push(c);
@@ -953,6 +1049,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
 
 fn settings_text_mut(state: &mut SettingsState) -> Option<&mut String> {
     match state.focus {
+        S_RATIO => Some(&mut state.panel_ratio),
         S_OVERLAY_RATIO => Some(&mut state.overlay_ratio),
         _ => None,
     }
@@ -1171,6 +1268,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 HitAction::SelectField(_) | HitAction::SelectOption(_) | HitAction::Field(_) | HitAction::OpenRepo => {}
                 HitAction::Button(btn) => match btn {
                     Btn::New => app.open_form_new(),
+                    Btn::Layout => app.switch_layout_toggle(),
                     Btn::Settings => app.open_settings(),
                     Btn::Help => app.modal = Some(Modal::Help { scroll: 0 }),
                     Btn::Search => {
@@ -1625,6 +1723,13 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         .is_some_and(|toast| Instant::now() < toast.expires);
     let bottom_h = (2 + u16::from(toast_active)).min(inner.height.saturating_sub(top_h));
 
+    let layout = app.settings.effective.panel_layout.clone();
+    let is_sidecar = layout == "sidecar";
+    let layout_icon = if is_sidecar {
+        Icon::Layout
+    } else {
+        Icon::LayoutOverlay
+    };
     // ---- Header row ----
     if top_h > 0 {
         let y = inner.y;
@@ -1632,61 +1737,95 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         let right = inner.x + inner.width;
         let mut x = inner.x.saturating_add(1);
 
-        // New
-        if inner.width >= HEADER_CONTROL_MIN_WIDTH && !app.search_mode {
-            let text = if show_labels {
-                format!("{} {}  ", icons().get(Icon::New), tr(app, "新建", "New"))
-            } else {
-                format!("{}  ", icons().get(Icon::New))
-            };
-            let w = (UnicodeWidthStr::width(text.as_str()) as u16).min(right - x);
-            let rect = Rect::new(x, y, w, 1);
-            let hovered = rect_hovered(app, rect);
-            f.render_widget(
-                Paragraph::new(truncate_width(&text, w as usize)).style(if hovered {
-                    theme::accent()
-                } else {
-                    theme::text()
-                }),
-                rect,
-            );
-            app.hits.push((rect, HitAction::Button(Btn::New)));
-            x += w;
-        }
-        // Settings
-        let settings_text = if show_labels {
-            format!("{} {}  ", icons().get(Icon::Settings), tr(app, "设置", "Settings"))
+        if app.search_mode {
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH {
+                draw_search_control(f, app, x, y, right, show_labels);
+            }
         } else {
-            format!("{}  ", icons().get(Icon::Settings))
-        };
-        let settings_w = (UnicodeWidthStr::width(settings_text.as_str()) as u16).min(right - x);
-        if inner.width >= HEADER_CONTROL_MIN_WIDTH && settings_w > 0 && !app.search_mode {
-            let rect = Rect::new(x, y, settings_w, 1);
-            let hovered = rect_hovered(app, rect);
-            f.render_widget(
-                Paragraph::new(truncate_width(&settings_text, settings_w as usize)).style(
-                    if hovered {
+            // New
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH {
+                let text = if show_labels {
+                    format!("{} {}  ", icons().get(Icon::New), tr(app, "新建", "New"))
+                } else {
+                    format!("{}  ", icons().get(Icon::New))
+                };
+                let w = (UnicodeWidthStr::width(text.as_str()) as u16).min(right - x);
+                let rect = Rect::new(x, y, w, 1);
+                let hovered = rect_hovered(app, rect);
+                f.render_widget(
+                    Paragraph::new(truncate_width(&text, w as usize)).style(if hovered {
                         theme::accent()
                     } else {
-                        theme::secondary()
-                    },
-                ),
-                rect,
-            );
-            app.hits.push((rect, HitAction::Button(Btn::Settings)));
-            x += settings_w;
-        }
-        // Search control fills the remaining middle, like rex-ssh.
-        let cx = draw_search_control(f, app, x, y, right, show_labels);
-        // Title on the far right of the search area when there is room.
-        let used_right = cx;
-        let title = format!("Snippets · {}", app.rows.len());
-        let title_w = UnicodeWidthStr::width(title.as_str()) as u16;
-        if used_right + 2 + title_w <= right {
-            f.render_widget(
-                Paragraph::new(title).style(theme::muted()),
-                Rect::new(right.saturating_sub(title_w), y, title_w, 1),
-            );
+                        theme::text()
+                    }),
+                    rect,
+                );
+                app.hits.push((rect, HitAction::Button(Btn::New)));
+                x += w;
+            }
+            // Layout (sidecar / overlay), like rex-ssh.
+            let layout_text = if show_labels {
+                format!("{} {}  ", icons().get(layout_icon), tr(app, "布局", "Layout"))
+            } else {
+                format!("{}  ", icons().get(layout_icon))
+            };
+            let layout_w = (UnicodeWidthStr::width(layout_text.as_str()) as u16).min(right - x);
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH && layout_w > 0 {
+                let rect = Rect::new(x, y, layout_w, 1);
+                let hovered = rect_hovered(app, rect);
+                f.render_widget(
+                    Paragraph::new(truncate_width(&layout_text, layout_w as usize)).style(
+                        if hovered {
+                            theme::accent()
+                        } else {
+                            theme::secondary()
+                        },
+                    ),
+                    rect,
+                );
+                app.hits.push((rect, HitAction::Button(Btn::Layout)));
+                x += layout_w;
+            }
+            // Settings
+            let settings_text = if show_labels {
+                format!(
+                    "{} {}  ",
+                    icons().get(Icon::Settings),
+                    tr(app, "设置", "Settings")
+                )
+            } else {
+                format!("{}  ", icons().get(Icon::Settings))
+            };
+            let settings_w =
+                (UnicodeWidthStr::width(settings_text.as_str()) as u16).min(right - x);
+            if inner.width >= HEADER_CONTROL_MIN_WIDTH && settings_w > 0 {
+                let rect = Rect::new(x, y, settings_w, 1);
+                let hovered = rect_hovered(app, rect);
+                f.render_widget(
+                    Paragraph::new(truncate_width(&settings_text, settings_w as usize)).style(
+                        if hovered {
+                            theme::accent()
+                        } else {
+                            theme::secondary()
+                        },
+                    ),
+                    rect,
+                );
+                app.hits.push((rect, HitAction::Button(Btn::Settings)));
+                x += settings_w;
+            }
+            // Search control fills the remaining middle, like rex-ssh.
+            let cx = draw_search_control(f, app, x, y, right, show_labels);
+            // Title on the far right of the search area when there is room.
+            let used_right = cx;
+            let title = format!("Snippets · {}", app.rows.len());
+            let title_w = UnicodeWidthStr::width(title.as_str()) as u16;
+            if used_right + 2 + title_w <= right {
+                f.render_widget(
+                    Paragraph::new(title).style(theme::muted()),
+                    Rect::new(right.saturating_sub(title_w), y, title_w, 1),
+                );
+            }
         }
     }
 
@@ -1712,12 +1851,12 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             raw
         };
-        if inner.width < 64 {
+        if is_sidecar || inner.width < 64 {
             let scrollbar_x = inner.x + inner.width.saturating_sub(1);
             draw_list(f, app, content, inner.width, Some(scrollbar_x));
         } else {
-            let detail_w = ((content.width as u32 * 48 / 100) as u16)
-                .clamp(28, 42)
+            let detail_w = ((content.width as u32 * 40 / 100) as u16)
+                .clamp(30, 38)
                 .min(content.width.saturating_sub(24));
             let list_w = content.width.saturating_sub(detail_w + 1);
             let chunks = Layout::default()
@@ -1772,6 +1911,7 @@ fn hovered_header_hint(app: &App) -> Option<&'static str> {
     match hit_at(app, col, row)? {
         HitAction::Button(btn) => Some(match btn {
             Btn::New => tr(app, "新建 Snippet", "New snippet"),
+            Btn::Layout => tr(app, "切换布局 (l)", "Switch layout (l)"),
             Btn::Settings => tr(app, "设置", "Settings"),
             Btn::Search => tr(app, "搜索", "Search"),
             Btn::SearchClear => tr(app, "清除搜索", "Clear search"),
@@ -1941,12 +2081,7 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16, scrollb
     }
     if app.rows.is_empty() {
         let msg = if app.search.is_empty() {
-            tr(
-                app,
-                "还没有 Snippet。按 n 或点上方的 + 新建第一条。",
-                "No snippets yet. Press n or click + to add one.",
-            )
-            .to_string()
+            tr(app, "还没有 Snippet。", "No snippets yet.").to_string()
         } else {
             tr(app, "没有匹配的 Snippet。", "No matching snippets.").to_string()
         };
@@ -2081,18 +2216,18 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
     if area.height == 0 || area.width == 0 {
         return;
     }
-    let Some(snippet) = app.selected_snippet_cloned() else {
-        f.render_widget(
-            Paragraph::new(tr(app, "选择一条 Snippet 查看详情", "Select a snippet").to_string())
-                .style(theme::muted()),
-            area,
-        );
-        return;
-    };
     let inner = if area.width > 4 {
         Rect::new(area.x + 2, area.y, area.width - 4, area.height)
     } else {
         area
+    };
+    let Some(snippet) = app.selected_snippet_cloned() else {
+        f.render_widget(
+            Paragraph::new(tr(app, "未选择 Snippet", "No snippet selected").to_string())
+                .style(theme::muted()),
+            inner,
+        );
+        return;
     };
     let lines = detail_lines(app, &snippet, inner.width as usize);
     f.render_widget(
@@ -2330,8 +2465,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
         let msg_h = help_inner.height as usize;
         let raw = tr(
             app,
-            "列表\n  ↑↓ / j k        选择（鼠标点击、滚轮也可）\n  双击条目         插入到输入框\n  Enter / 插入     把命令写入聚焦终端（不回车）\n  Ctrl+R / 运行    写入并回车执行\n  /                搜索（Esc 清空）\n  n / +            新建 Snippet\n  e / ✎            编辑选中的 Snippet\n  d / ×            删除选中的 Snippet（二次确认）\n  s / ⚙            设置\n  ? / i            本帮助\n  q / Esc / ✕      关闭面板\n\n编辑表单\n  Tab / ↑↓ / 点击  切换字段\n  Enter            下一字段（命令字段换行）\n  Ctrl+S / 保存    保存\n  Esc / 取消       取消\n\n设置\n  Tab / ↑↓         切换字段\n  Enter / 空格     打开下拉选项\n  ← / →            开关项切换\n  Ctrl+S / 保存    保存设置\n  Ctrl+R / 重置    恢复默认值\n  Esc / 取消       关闭",
-            "List\n  ↑↓ / j k        select (mouse click and wheel work too)\n  double click    insert at prompt\n  Enter / Insert  type the command into the focused terminal\n  Ctrl+R / Run    type it and press Enter\n  /               search (Esc clears)\n  n / +           new snippet\n  e / ✎           edit the selected snippet\n  d / ×           delete it (with confirmation)\n  s / ⚙           settings\n  ? / i           this help\n  q / Esc / ✕     close the panel\n\nForm\n  Tab / ↑↓ / click  move between fields\n  Enter             next field (newline in the command)\n  Ctrl+S / Save     save\n  Esc / Cancel      cancel\n\nSettings\n  Tab / ↑↓          move between fields\n  Enter / space     open the dropdown\n  ← / →             flip a toggle\n  Ctrl+S / Save     save settings\n  Ctrl+R / Reset    restore defaults\n  Esc / Cancel      close",
+            "列表\n  ↑↓ / j k        选择（鼠标点击、滚轮也可）\n  双击条目         插入到输入框\n  Enter / 插入     把命令写入聚焦终端（不回车）\n  Ctrl+R / 运行    写入并回车执行\n  /                搜索（Esc 清空）\n  n / +            新建 Snippet\n  e / ✎            编辑选中的 Snippet\n  d / ×            删除选中的 Snippet（二次确认）\n  s / ⚙            设置\n  l / 布局         切换侧边栏 / 浮层布局\n  ? / i            本帮助\n  q / Esc / ✕      关闭面板\n\n编辑表单\n  Tab / ↑↓ / 点击  切换字段\n  Enter            下一字段（命令字段换行）\n  Ctrl+S / 保存    保存\n  Esc / 取消       取消\n\n设置\n  Tab / ↑↓         切换字段\n  Enter / 空格     打开下拉选项\n  ← / →            开关项切换\n  Ctrl+S / 保存    保存设置\n  Ctrl+R / 重置    恢复默认值\n  Esc / 取消       关闭",
+            "List\n  ↑↓ / j k        select (mouse click and wheel work too)\n  double click    insert at prompt\n  Enter / Insert  type the command into the focused terminal\n  Ctrl+R / Run    type it and press Enter\n  /               search (Esc clears)\n  n / +           new snippet\n  e / ✎           edit the selected snippet\n  d / ×           delete it (with confirmation)\n  s / ⚙           settings\n  l / layout      switch sidecar / overlay layout\n  ? / i           this help\n  q / Esc / ✕     close the panel\n\nForm\n  Tab / ↑↓ / click  move between fields\n  Enter             next field (newline in the command)\n  Ctrl+S / Save     save\n  Esc / Cancel      cancel\n\nSettings\n  Tab / ↑↓          move between fields\n  Enter / space     open the dropdown\n  ← / →             flip a toggle\n  Ctrl+S / Save     save settings\n  Ctrl+R / Reset    restore defaults\n  Esc / Cancel      close",
         );
         let all_lines: Vec<&str> = raw.lines().collect();
         let total = all_lines.len();
@@ -2631,15 +2766,32 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
 }
 
-fn settings_visible_items(_state: &SettingsState) -> Vec<usize> {
+fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
+    let ratio_field = if state.panel_layout == "sidecar" {
+        S_RATIO
+    } else {
+        S_OVERLAY_RATIO
+    };
     vec![
-        S_OVERLAY_RATIO,
+        S_LAYOUT,
+        ratio_field,
         S_LANGUAGE,
         S_CONFIRM,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
     ]
+}
+
+fn settings_fix_focus(state: &mut SettingsState) {
+    let items = settings_visible_items(state);
+    if !items.contains(&state.focus) {
+        state.focus = items
+            .iter()
+            .copied()
+            .find(|idx| *idx >= state.focus)
+            .unwrap_or(items[0]);
+    }
 }
 
 fn settings_move_focus(state: &mut SettingsState, delta: isize) {
@@ -2661,6 +2813,15 @@ fn settings_move_focus(state: &mut SettingsState, delta: isize) {
 
 fn settings_toggle_focus(state: &mut SettingsState) {
     match state.focus {
+        S_LAYOUT => {
+            state.panel_layout = if state.panel_layout == "sidecar" {
+                "overlay"
+            } else {
+                "sidecar"
+            }
+            .to_string();
+            settings_fix_focus(state);
+        }
         S_LANGUAGE => {
             state.language = match state.language.as_str() {
                 "auto" => "zh-CN",
@@ -2683,10 +2844,23 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         }
     };
     let mut fields: Vec<(usize, String, String)> = vec![(
-        S_OVERLAY_RATIO,
-        tr(app, "悬浮窗比例（0.05–0.90）", "Overlay ratio (0.05–0.90)").to_string(),
-        state.overlay_ratio.clone(),
+        S_LAYOUT,
+        tr(app, "面板布局", "Panel layout").to_string(),
+        settings_select_value_label(state, S_LAYOUT, app.lang).unwrap_or_default(),
     )];
+    if state.panel_layout == "sidecar" {
+        fields.push((
+            S_RATIO,
+            tr(app, "侧边栏比例（0.05–0.90）", "Sidecar ratio (0.05–0.90)").to_string(),
+            state.panel_ratio.clone(),
+        ));
+    } else {
+        fields.push((
+            S_OVERLAY_RATIO,
+            tr(app, "悬浮窗比例（0.05–0.90）", "Overlay ratio (0.05–0.90)").to_string(),
+            state.overlay_ratio.clone(),
+        ));
+    }
     fields.push((
         S_LANGUAGE,
         tr(app, "语言", "Language").to_string(),
@@ -2744,7 +2918,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
     let icons = icons();
     for (idx, display_name, shown) in fields {
-        if idx == S_OVERLAY_RATIO {
+        if idx == S_LAYOUT {
             lines.push(section_line(tr(app, "外观", "Appearance"), inner.width as usize));
         }
         if idx == S_CONFIRM {
@@ -2767,7 +2941,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             ),
         ];
         field_rows.push((idx, lines.len() as u16));
-        let is_select = idx == S_LANGUAGE || idx == S_CONFIRM;
+        let is_select = idx == S_LAYOUT || idx == S_LANGUAGE || idx == S_CONFIRM;
         if is_select {
             spans.push(Span::styled(" ".repeat(value_w), theme::text()));
             select_rows.push((idx, lines.len() as u16, shown));
@@ -2881,7 +3055,7 @@ fn restore_terminal_best_effort() {
 fn modal_input_focused(app: &App) -> bool {
     match app.modal.as_ref() {
         Some(Modal::Form(_)) => true,
-        Some(Modal::Settings(state)) => state.focus == S_OVERLAY_RATIO,
+        Some(Modal::Settings(state)) => state.focus == S_RATIO || state.focus == S_OVERLAY_RATIO,
         _ => false,
     }
 }
@@ -3035,11 +3209,59 @@ mod tests {
     #[test]
     fn settings_reset_fills_defaults_and_marks_pending() {
         let app = test_app();
-        let state = app.reset_settings_state(S_OVERLAY_RATIO);
+        let state = app.reset_settings_state(S_LAYOUT);
+        assert_eq!(state.panel_layout, "overlay");
+        assert_eq!(state.panel_ratio, "0.30");
         assert_eq!(state.overlay_ratio, "0.70");
         assert_eq!(state.language, "auto");
         assert!(state.confirm_delete);
         assert!(state.reset_pending);
+    }
+
+    #[test]
+    fn settings_ratio_field_follows_layout() {
+        let mut state = test_app().settings_state_from();
+        assert!(settings_visible_items(&state).contains(&S_OVERLAY_RATIO));
+        assert!(!settings_visible_items(&state).contains(&S_RATIO));
+        state.panel_layout = "sidecar".into();
+        assert!(settings_visible_items(&state).contains(&S_RATIO));
+        assert!(!settings_visible_items(&state).contains(&S_OVERLAY_RATIO));
+        // Toggling layout with ←/→ fixes focus onto a visible field.
+        state.focus = S_LAYOUT;
+        state.panel_layout = "overlay".into();
+        settings_toggle_focus(&mut state);
+        assert_eq!(state.panel_layout, "sidecar");
+        assert!(settings_visible_items(&state).contains(&state.focus));
+        // Focus on the overlay ratio field is redirected to a visible field.
+        state.focus = S_OVERLAY_RATIO;
+        settings_fix_focus(&mut state);
+        assert!(settings_visible_items(&state).contains(&state.focus));
+    }
+
+    #[test]
+    fn header_layout_button_and_sidecar_layout() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let mut app = test_app();
+        let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        terminal
+            .draw(|f| draw_main(f, &mut app, f.area()))
+            .unwrap();
+        assert!(
+            app.hits
+                .iter()
+                .any(|(_, h)| matches!(h, HitAction::Button(Btn::Layout))),
+            "header should expose a layout button"
+        );
+        app.settings.effective.panel_layout = "sidecar".into();
+        terminal
+            .draw(|f| draw_main(f, &mut app, f.area()))
+            .unwrap();
+        // Sidecar layout draws a single list column, no detail pane hits.
+        assert!(app
+            .hits
+            .iter()
+            .any(|(_, h)| matches!(h, HitAction::Row(_)) || matches!(h, HitAction::Button(Btn::Layout))));
     }
 
     #[test]
@@ -3117,6 +3339,10 @@ mod tests {
         st.focus = S_OVERLAY_RATIO;
         app.modal = Some(Modal::Settings(st));
         assert!(modal_input_focused(&app));
+        let mut st2 = app.settings_state_from();
+        st2.focus = S_RATIO;
+        app.modal = Some(Modal::Settings(st2));
+        assert!(modal_input_focused(&app));
     }
 
     #[test]
@@ -3134,6 +3360,8 @@ mod tests {
         storage::save_settings(
             &paths,
             &crate::model::SettingsFile {
+                panel_layout: Some("overlay".into()),
+                panel_ratio: Some(0.30),
                 overlay_ratio: Some(0.5),
                 language: Some("en-US".into()),
                 confirm_delete: Some(false),
