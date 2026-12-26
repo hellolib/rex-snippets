@@ -2844,12 +2844,8 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         theme::border(),
     )));
 
-    let tags_hint = if inner.width >= HEADER_LABEL_MIN_WIDTH {
-        Some(tr(
-            app,
-            "(多标签使用 ; 或 , 隔开)",
-            "(separate tags with ; or ,)",
-        ))
+    let tags_hint = if inner.width >= 44 {
+        Some(tr(app, "(用 ; 或 , 分隔)", "(use ; or ,)"))
     } else {
         None
     };
@@ -3752,6 +3748,16 @@ mod tests {
         let text = render_text(&mut app, 80, 24);
         assert!(text.contains("my-snippet"), "name truncated: {text}");
         assert!(!text.contains("my-snipp…"), "name truncated: {text}");
+    }
+
+    #[test]
+    fn form_tags_hint_is_responsive() {
+        let mut app = test_app();
+        app.modal = Some(Modal::Form(FormState::new()));
+        let wide = render_text(&mut app, 80, 30);
+        assert!(wide.contains("(用 ; 或 , 分隔)"), "wide: {wide}");
+        let narrow = render_text(&mut app, 50, 30);
+        assert!(!narrow.contains("(用 ; 或 , 分隔)"), "narrow: {narrow}");
     }
 
     #[test]
