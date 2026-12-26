@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.0
 
 - Sidecar / overlay panel layouts matching rex-ssh: `panel_layout`, `panel_ratio`,
   header Layout button and `l` shortcut, settings layout row with conditional ratio
@@ -10,7 +10,6 @@
   fallback, `$TMPDIR`-based runtime dir with short hashed socket paths,
   blocking accepted sockets (BSD `O_NONBLOCK` inheritance), release-binary
   downloads via `install.sh` with `SHA256SUMS` verification
-
 - Windows support: platform abstraction layer with Unix socket / named pipe IPC,
   flock / LockFileEx data locking, atomic write via MoveFileExW, and
   SetConsoleCtrlHandler shutdown handling
@@ -19,6 +18,15 @@
   python3
 - Added `install.ps1`, a release workflow with Linux/macOS/Windows assets and
   SHA256SUMS, plus Windows paths for code, data and binary
+- Settings: `Ctrl+R` resets defaults as documented; dropdown options are drawn
+  inline under their field instead of overlapping other rows
+- About help wraps long lines within the dialog width with hanging indentation
+- List rows keep a minimum name column before showing row actions (full labels
+  only when wide enough, icon actions otherwise)
+- English delete confirmation uses English punctuation; tags accept commas and
+  semicolons with a visible form hint and docs
+- Insert/run errors explain that Rex server 1.1.0-preview (API rev 69)+ is
+  required for the terminal `input` method, and READMEs declare the requirement
 
 ## v0.1.0
 
