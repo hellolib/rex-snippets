@@ -74,7 +74,11 @@ impl BridgeClient {
         Err(format!("bridge not ready: {last_err}"))
     }
 
-    fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         if self.reader.is_none() {
             self.connect()?;
         }
@@ -111,13 +115,24 @@ impl BridgeClient {
                     continue;
                 }
                 if parsed.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                    return Ok(parsed.get("result").cloned().unwrap_or(serde_json::Value::Null));
+                    return Ok(parsed
+                        .get("result")
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null));
                 }
                 let err = parsed
                     .get("error")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| "bridge request failed".to_string());
+                let detail = parsed
+                    .get("error_params")
+                    .and_then(|p| p.get("error"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if !detail.is_empty() && !err.contains(detail) {
+                    return Err(format!("{err}: {detail}"));
+                }
                 return Err(err);
             }
         })();
@@ -283,12 +298,8 @@ struct SelectState {
 
 #[derive(Debug, Clone)]
 enum Modal {
-    Help {
-        scroll: u16,
-    },
-    DeleteConfirm {
-        focus: usize,
-    },
+    Help { scroll: u16 },
+    DeleteConfirm { focus: usize },
     Form(FormState),
     Settings(SettingsState),
 }
@@ -421,7 +432,10 @@ impl App {
         if visible.is_empty() {
             return;
         }
-        let pos = visible.iter().position(|i| *i == self.selected).unwrap_or(0) as isize;
+        let pos = visible
+            .iter()
+            .position(|i| *i == self.selected)
+            .unwrap_or(0) as isize;
         let next = (pos + delta).clamp(0, visible.len() as isize - 1) as usize;
         self.selected = visible[next];
     }
@@ -516,10 +530,19 @@ impl App {
             Ok(_) => {
                 self.quit = true;
             }
-            Err(e) => self.toast(
-                ToastLevel::Error,
-                format!("{}: {e}", tr(self, "插入失败", "Insert failed")),
-            ),
+            Err(e) => {
+                let msg = if e.starts_with("err.input_failed") {
+                    tr(
+                        self,
+                        "插入失败：需要 Rex 服务器 1.1.0-preview（API rev 69）及以上版本提供 input 方法",
+                        "Insert failed: requires Rex server 1.1.0-preview (API rev 69) or newer with the input method",
+                    )
+                    .to_string()
+                } else {
+                    format!("{}: {e}", tr(self, "插入失败", "Insert failed"))
+                };
+                self.toast(ToastLevel::Error, msg);
+            }
         }
     }
 
@@ -532,10 +555,19 @@ impl App {
             Ok(_) => {
                 self.quit = true;
             }
-            Err(e) => self.toast(
-                ToastLevel::Error,
-                format!("{}: {e}", tr(self, "运行失败", "Run failed")),
-            ),
+            Err(e) => {
+                let msg = if e.starts_with("err.input_failed") {
+                    tr(
+                        self,
+                        "运行失败：需要 Rex 服务器 1.1.0-preview（API rev 69）及以上版本提供 input 方法",
+                        "Run failed: requires Rex server 1.1.0-preview (API rev 69) or newer with the input method",
+                    )
+                    .to_string()
+                } else {
+                    format!("{}: {e}", tr(self, "运行失败", "Run failed"))
+                };
+                self.toast(ToastLevel::Error, msg);
+            }
         }
     }
 
@@ -618,7 +650,10 @@ impl App {
         if let Err(e) = settings::save_effective(&self.paths, &eff) {
             self.toast(
                 ToastLevel::Error,
-                format!("{}: {e}", tr(self, "保存布局设置失败", "Failed to save layout setting")),
+                format!(
+                    "{}: {e}",
+                    tr(self, "保存布局设置失败", "Failed to save layout setting")
+                ),
             );
             return;
         }
@@ -638,7 +673,10 @@ impl App {
                 let _ = self.refresh_settings();
                 self.toast(
                     ToastLevel::Error,
-                    format!("{}: {e}", tr(self, "切换布局失败", "Failed to switch layout")),
+                    format!(
+                        "{}: {e}",
+                        tr(self, "切换布局失败", "Failed to switch layout")
+                    ),
                 );
             }
         }
@@ -678,7 +716,8 @@ impl App {
         };
         let old = self.effective().clone();
         let layout_changed = old.panel_layout != eff.panel_layout
-            || (eff.panel_layout == "sidecar" && (old.panel_ratio - eff.panel_ratio).abs() > f64::EPSILON)
+            || (eff.panel_layout == "sidecar"
+                && (old.panel_ratio - eff.panel_ratio).abs() > f64::EPSILON)
             || (eff.panel_layout == "overlay"
                 && (old.overlay_ratio - eff.overlay_ratio).abs() > f64::EPSILON);
         if state.reset_pending {
@@ -704,7 +743,10 @@ impl App {
                             self.settings.effective = old;
                             self.toast(
                                 ToastLevel::Error,
-                                format!("{}: {e}", tr(self, "重建面板失败", "Panel rebuild failed")),
+                                format!(
+                                    "{}: {e}",
+                                    tr(self, "重建面板失败", "Panel rebuild failed")
+                                ),
                             );
                             return;
                         }
@@ -833,12 +875,18 @@ fn settings_select_options(
         }
         S_LANGUAGE => {
             let options = vec![
-                ("auto".to_string(), crate::settings::t(lang, "自动", "Auto").to_string()),
+                (
+                    "auto".to_string(),
+                    crate::settings::t(lang, "自动", "Auto").to_string(),
+                ),
                 (
                     "zh-CN".to_string(),
                     crate::settings::t(lang, "简体中文", "Chinese (Simplified)").to_string(),
                 ),
-                ("en-US".to_string(), crate::settings::t(lang, "英文", "English").to_string()),
+                (
+                    "en-US".to_string(),
+                    crate::settings::t(lang, "英文", "English").to_string(),
+                ),
             ];
             let current = options
                 .iter()
@@ -848,8 +896,14 @@ fn settings_select_options(
         }
         S_CONFIRM => {
             let options = vec![
-                ("off".to_string(), crate::settings::t(lang, "关", "Off").to_string()),
-                ("on".to_string(), crate::settings::t(lang, "开", "On").to_string()),
+                (
+                    "off".to_string(),
+                    crate::settings::t(lang, "关", "Off").to_string(),
+                ),
+                (
+                    "on".to_string(),
+                    crate::settings::t(lang, "开", "On").to_string(),
+                ),
             ];
             let current = if state.confirm_delete { 1 } else { 0 };
             Some((options, current))
@@ -988,6 +1042,10 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
             app.request_close();
             return Some(Modal::Settings(state));
         }
+        KeyCode::Char('r') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            let next = app.reset_settings_state(state.focus);
+            return Some(Modal::Settings(next));
+        }
         KeyCode::Esc => return None,
         KeyCode::Tab | KeyCode::Down => {
             settings_move_focus(&mut state, 1);
@@ -1099,9 +1157,11 @@ fn handle_modal_key(app: &mut App, modal: Modal, key: KeyEvent) -> Option<Modal>
                 app.delete_selected();
                 app.modal.clone()
             }
-            KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::Char('h') | KeyCode::Char('l') => {
-                Some(Modal::DeleteConfirm { focus: 1 - focus })
-            }
+            KeyCode::Tab
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Char('h')
+            | KeyCode::Char('l') => Some(Modal::DeleteConfirm { focus: 1 - focus }),
             KeyCode::Enter | KeyCode::Char(' ') => {
                 if focus == 1 {
                     app.delete_selected();
@@ -1265,7 +1325,10 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                     }
                 }
                 HitAction::RowAction(idx, action) => handle_row_action(app, idx, action),
-                HitAction::SelectField(_) | HitAction::SelectOption(_) | HitAction::Field(_) | HitAction::OpenRepo => {}
+                HitAction::SelectField(_)
+                | HitAction::SelectOption(_)
+                | HitAction::Field(_)
+                | HitAction::OpenRepo => {}
                 HitAction::Button(btn) => match btn {
                     Btn::New => app.open_form_new(),
                     Btn::Layout => app.switch_layout_toggle(),
@@ -1385,6 +1448,32 @@ fn wrapped_text(message: &str, width: usize) -> Text<'static> {
     Text::from(lines)
 }
 
+/// Wrap help text to `width` while keeping each line's leading indentation on
+/// continuation lines so key/description columns stay aligned.
+fn wrap_help_lines(raw: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let indent_len = line.chars().take_while(|c| *c == ' ').count();
+        let body = line.trim_start_matches(' ');
+        if body.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let indent = " ".repeat(indent_len.min(width.saturating_sub(1)));
+        let avail = width
+            .saturating_sub(UnicodeWidthStr::width(indent.as_str()))
+            .max(1);
+        for part in wrap_width(body, avail) {
+            out.push(format!("{indent}{part}"));
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 fn wrapped_line_count(text: &str, width: usize) -> u16 {
     text.lines()
         .map(|line| wrap_width(line, width).len() as u16)
@@ -1401,7 +1490,9 @@ fn spans_width(spans: &[Span]) -> usize {
 
 fn rect_hovered(app: &App, rect: Rect) -> bool {
     app.mouse_pos.is_some_and(|(c, r)| {
-        c >= rect.x && c < rect.x.saturating_add(rect.width) && r >= rect.y
+        c >= rect.x
+            && c < rect.x.saturating_add(rect.width)
+            && r >= rect.y
             && r < rect.y.saturating_add(rect.height)
     })
 }
@@ -1572,6 +1663,7 @@ const HEADER_LABEL_MIN_WIDTH: u16 = 72;
 const HEADER_CONTROL_MIN_WIDTH: u16 = 18;
 const HELP_WHEEL_STEP: u16 = 3;
 const ROW_TAG_MAX_WIDTH: usize = 14;
+const ROW_NAME_MIN_WIDTH: usize = 12;
 
 fn draw_search_control(
     f: &mut Frame,
@@ -1598,7 +1690,11 @@ fn draw_search_control(
         let right_border_x = x + width - 1;
         let inner_x = x + 1;
         let inner_right = right_border_x;
-        let clear_w = if inner_right.saturating_sub(inner_x) >= 9 { 3 } else { 0 };
+        let clear_w = if inner_right.saturating_sub(inner_x) >= 9 {
+            3
+        } else {
+            0
+        };
         let clear_x = inner_right.saturating_sub(clear_w);
         f.render_widget(
             Paragraph::new("[").style(theme::border()),
@@ -1622,11 +1718,11 @@ fn draw_search_control(
         if clear_w > 0 {
             let clear_rect = Rect::new(clear_x, y, clear_w, 1);
             f.render_widget(
-                Paragraph::new(format!(" {} ", icons().get(Icon::Close)))
-                    .style(theme::secondary()),
+                Paragraph::new(format!(" {} ", icons().get(Icon::Close))).style(theme::secondary()),
                 clear_rect,
             );
-            app.hits.push((clear_rect, HitAction::Button(Btn::SearchClear)));
+            app.hits
+                .push((clear_rect, HitAction::Button(Btn::SearchClear)));
         }
         let text_x = inner_x + prefix_w;
         let text_max = clear_x.saturating_sub(text_x) as usize;
@@ -1765,7 +1861,11 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             }
             // Layout (sidecar / overlay), like rex-ssh.
             let layout_text = if show_labels {
-                format!("{} {}  ", icons().get(layout_icon), tr(app, "布局", "Layout"))
+                format!(
+                    "{} {}  ",
+                    icons().get(layout_icon),
+                    tr(app, "布局", "Layout")
+                )
             } else {
                 format!("{}  ", icons().get(layout_icon))
             };
@@ -1796,8 +1896,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 format!("{}  ", icons().get(Icon::Settings))
             };
-            let settings_w =
-                (UnicodeWidthStr::width(settings_text.as_str()) as u16).min(right - x);
+            let settings_w = (UnicodeWidthStr::width(settings_text.as_str()) as u16).min(right - x);
             if inner.width >= HEADER_CONTROL_MIN_WIDTH && settings_w > 0 {
                 let rect = Rect::new(x, y, settings_w, 1);
                 let hovered = rect_hovered(app, rect);
@@ -1833,12 +1932,7 @@ fn draw_main(f: &mut Frame, app: &mut App, area: Rect) {
     let content_top = inner.y + top_h;
     let bottom_y = inner.y + inner.height - bottom_h;
     if bottom_y > content_top {
-        let raw = Rect::new(
-            inner.x,
-            content_top,
-            inner.width,
-            bottom_y - content_top,
-        );
+        let raw = Rect::new(inner.x, content_top, inner.width, bottom_y - content_top);
         let pad_x: u16 = 2;
         let pad_top: u16 = 1;
         let content = if raw.width > pad_x * 2 && raw.height > pad_top + 1 {
@@ -1941,8 +2035,8 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let base = tr(
         app,
-        "↑↓ 选择 · Enter 插入 · Ctrl+R 运行 · / 搜索 · n 新建 · d 删除 · s 设置",
-        "↑↓ select · Enter insert · Ctrl+R run · / search · n new · d delete · s settings",
+        "↑↓ 选择 · Enter 插入 · Ctrl+R 运行 · / 搜索 · n 新建 · d 删除 · s 设置 · l 布局",
+        "↑↓ select · Enter insert · Ctrl+R run · / search · n new · d delete · s settings · l layout",
     );
     let hint = hovered_header_hint(app).unwrap_or(base);
     f.render_widget(
@@ -1972,10 +2066,14 @@ fn row_line(
     ];
     let full = |a: RowAction| -> String {
         match a {
-            RowAction::Insert => format!("{} {}", icons.get(Icon::Insert), tr(app, "插入", "Insert")),
+            RowAction::Insert => {
+                format!("{} {}", icons.get(Icon::Insert), tr(app, "插入", "Insert"))
+            }
             RowAction::Run => format!("{} {}", icons.get(Icon::Run), tr(app, "运行", "Run")),
             RowAction::Edit => format!("{} {}", icons.get(Icon::Edit), tr(app, "编辑", "Edit")),
-            RowAction::Delete => format!("{} {}", icons.get(Icon::Delete), tr(app, "删除", "Delete")),
+            RowAction::Delete => {
+                format!("{} {}", icons.get(Icon::Delete), tr(app, "删除", "Delete"))
+            }
         }
     };
     let compact = |a: RowAction| -> String {
@@ -1997,11 +2095,14 @@ fn row_line(
         .iter()
         .map(|s| UnicodeWidthStr::width(s.as_str()))
         .sum();
+    // Keep a usable name column: only show action labels when they leave at
+    // least ROW_NAME_MIN_WIDTH for the snippet name (plus the 2-cell marker).
     let (labels, actions_w, show_actions) = if !want_actions {
         (Vec::new(), 0usize, false)
-    } else if panel_width >= HEADER_LABEL_MIN_WIDTH && width >= full_w + 4 {
+    } else if panel_width >= HEADER_LABEL_MIN_WIDTH && width >= full_w + 2 + ROW_NAME_MIN_WIDTH {
         (full_labels, full_w, true)
-    } else if panel_width >= HEADER_CONTROL_MIN_WIDTH && width >= compact_w + 7 {
+    } else if panel_width >= HEADER_CONTROL_MIN_WIDTH && width >= compact_w + 2 + ROW_NAME_MIN_WIDTH
+    {
         (compact_labels, compact_w, true)
     } else {
         (Vec::new(), 0usize, false)
@@ -2109,13 +2210,18 @@ fn draw_list(f: &mut Frame, app: &mut App, area: Rect, panel_width: u16, scrollb
         let rect = Rect::new(area.x, area.y + i as u16, list_width, 1);
         let selected = idx == app.selected;
         let hovered = rect_hovered(app, rect);
-        let (line, actions) =
-            row_line(app, row, selected, hovered, rect.width as usize, panel_width);
+        let (line, actions) = row_line(
+            app,
+            row,
+            selected,
+            hovered,
+            rect.width as usize,
+            panel_width,
+        );
         f.render_widget(Paragraph::new(Text::from(vec![line])), rect);
         for (offset, len, action) in actions {
             let ax = rect.x.saturating_add(offset as u16);
-            let aw = (len as u16)
-                .min(rect.x.saturating_add(rect.width).saturating_sub(ax));
+            let aw = (len as u16).min(rect.x.saturating_add(rect.width).saturating_sub(ax));
             if aw > 0 {
                 app.hits.push((
                     Rect::new(ax, rect.y, aw, 1),
@@ -2184,9 +2290,7 @@ fn detail_lines(app: &App, snippet: &Snippet, width: usize) -> Vec<Line<'static>
 
     let label_w = rows
         .iter()
-        .map(|(zh, en, _, _)| {
-            UnicodeWidthStr::width(tr(app, zh, en)) as usize
-        })
+        .map(|(zh, en, _, _)| UnicodeWidthStr::width(tr(app, zh, en)) as usize)
         .max()
         .unwrap_or(4);
     let value_w = width.saturating_sub(label_w + 2).max(4);
@@ -2286,7 +2390,10 @@ fn draw_select_box(
     } else {
         theme::text()
     };
-    f.render_widget(Paragraph::new(truncate_width(&text, w as usize)).style(style), rect);
+    f.render_widget(
+        Paragraph::new(truncate_width(&text, w as usize)).style(style),
+        rect,
+    );
     app.hits.push((rect, HitAction::SelectField(field)));
     rect
 }
@@ -2356,16 +2463,6 @@ fn draw_modal(f: &mut Frame, app: &mut App, full_area: Rect) {
         Some(Modal::Form(form)) => draw_form_modal(f, app, full_area, &form),
         Some(Modal::Settings(state)) => draw_settings_modal(f, app, full_area, &state),
     }
-    if let Some(sel) = app.select.clone() {
-        if let Some(anchor) = app
-            .hits
-            .iter()
-            .find(|(_, hit)| matches!(hit, HitAction::SelectField(f) if *f == sel.field))
-            .map(|(rect, _)| *rect)
-        {
-            draw_select_dropdown(f, app, anchor, &sel);
-        }
-    }
 }
 
 const REPO_URL: &str = "https://github.com/hellolib/rex-snippets";
@@ -2392,7 +2489,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
     let (block, inner) = modal_block(tr(app, "关于", "About"), area);
     f.render_widget(block, area);
     if inner.height < 7 || inner.width < 20 {
-        app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
+        app.hits
+            .push((full_area, HitAction::Button(Btn::HelpClose)));
         return;
     }
     let content_h = inner.height.saturating_sub(1);
@@ -2468,7 +2566,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
             "列表\n  ↑↓ / j k        选择（鼠标点击、滚轮也可）\n  双击条目         插入到输入框\n  Enter / 插入     把命令写入聚焦终端（不回车）\n  Ctrl+R / 运行    写入并回车执行\n  /                搜索（Esc 清空）\n  n / +            新建 Snippet\n  e / ✎            编辑选中的 Snippet\n  d / ×            删除选中的 Snippet（二次确认）\n  s / ⚙            设置\n  l / 布局         切换侧边栏 / 浮层布局\n  ? / i            本帮助\n  q / Esc / ✕      关闭面板\n\n编辑表单\n  Tab / ↑↓ / 点击  切换字段\n  Enter            下一字段（命令字段换行）\n  Ctrl+S / 保存    保存\n  Esc / 取消       取消\n\n设置\n  Tab / ↑↓         切换字段\n  Enter / 空格     打开下拉选项\n  ← / →            开关项切换\n  Ctrl+S / 保存    保存设置\n  Ctrl+R / 重置    恢复默认值\n  Esc / 取消       关闭",
             "List\n  ↑↓ / j k        select (mouse click and wheel work too)\n  double click    insert at prompt\n  Enter / Insert  type the command into the focused terminal\n  Ctrl+R / Run    type it and press Enter\n  /               search (Esc clears)\n  n / +           new snippet\n  e / ✎           edit the selected snippet\n  d / ×           delete it (with confirmation)\n  s / ⚙           settings\n  l / layout      switch sidecar / overlay layout\n  ? / i           this help\n  q / Esc / ✕     close the panel\n\nForm\n  Tab / ↑↓ / click  move between fields\n  Enter             next field (newline in the command)\n  Ctrl+S / Save     save\n  Esc / Cancel      cancel\n\nSettings\n  Tab / ↑↓          move between fields\n  Enter / space     open the dropdown\n  ← / →             flip a toggle\n  Ctrl+S / Save     save settings\n  Ctrl+R / Reset    restore defaults\n  Esc / Cancel      close",
         );
-        let all_lines: Vec<&str> = raw.lines().collect();
+        let all_lines = wrap_help_lines(raw, help_inner.width as usize);
         let total = all_lines.len();
         max_scroll = total.saturating_sub(msg_h) as u16;
         let start = scroll.min(max_scroll) as usize;
@@ -2476,11 +2574,16 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
             .into_iter()
             .skip(start)
             .take(msg_h)
-            .map(|l| Line::from(Span::styled(l.to_string(), theme::text())))
+            .map(|l| Line::from(Span::styled(l, theme::text())))
             .collect();
         f.render_widget(
             Paragraph::new(Text::from(text)),
-            Rect::new(help_inner.x, help_inner.y, help_inner.width, help_inner.height),
+            Rect::new(
+                help_inner.x,
+                help_inner.y,
+                help_inner.width,
+                help_inner.height,
+            ),
         );
     }
 
@@ -2515,7 +2618,8 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
         );
     }
     // Clicking anywhere dismisses the About dialog (except the repo link hit above).
-    app.hits.push((full_area, HitAction::Button(Btn::HelpClose)));
+    app.hits
+        .push((full_area, HitAction::Button(Btn::HelpClose)));
 }
 
 fn draw_delete_modal(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize) {
@@ -2523,10 +2627,14 @@ fn draw_delete_modal(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize
         .selected_snippet()
         .map(|s| s.display_name())
         .unwrap_or_default();
+    let shown_name = truncate_width(&name, 40);
+    let heading = if app.lang == "zh-CN" {
+        format!("删除「{shown_name}」？")
+    } else {
+        format!("Delete \"{shown_name}\"?")
+    };
     let message = format!(
-        "{}「{}」？\n\n{}",
-        tr(app, "删除", "Delete"),
-        truncate_width(&name, 40),
+        "{heading}\n\n{}",
         tr(
             app,
             "删除后无法恢复。y 确认，n/Esc 取消。",
@@ -2650,11 +2758,30 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         spans
     };
     let width = inner.width as usize;
-    let field_line = |name: &str, value: &str, focused: bool, required: bool| -> Line<'static> {
+    let field_line = |name: &str,
+                      value: &str,
+                      focused: bool,
+                      required: bool,
+                      hint: Option<&str>|
+     -> Line<'static> {
         let mut spans = label(name, focused, required);
         spans.push(Span::styled("  ", theme::text()));
-        let avail = width.saturating_sub(input_x);
-        spans.extend(input_spans(value, avail, focused, app.search_cursor_visible));
+        let hint_w = hint.map(|h| UnicodeWidthStr::width(h) + 2).unwrap_or(0);
+        let avail = width.saturating_sub(input_x + hint_w).max(4);
+        spans.extend(input_spans(
+            value,
+            avail,
+            focused,
+            app.search_cursor_visible,
+        ));
+        if let Some(h) = hint {
+            let used = input_x + spans_width(&spans);
+            let target = width.saturating_sub(UnicodeWidthStr::width(h) + 2);
+            if target > used {
+                spans.push(Span::styled(" ".repeat(target - used), theme::text()));
+            }
+            spans.push(Span::styled(h.to_string(), theme::muted()));
+        }
         Line::from(spans)
     };
 
@@ -2664,6 +2791,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         &form.name,
         form.focus == F_NAME,
         false,
+        None,
     ));
 
     // Command: rounded multiline box starts on the second row (its top border
@@ -2704,10 +2832,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             used += 1;
         }
         if used < inner_text_w {
-            spans.push(Span::styled(
-                " ".repeat(inner_text_w - used),
-                theme::text(),
-            ));
+            spans.push(Span::styled(" ".repeat(inner_text_w - used), theme::text()));
         }
         spans.push(Span::styled(" │".to_string(), theme::border()));
         cmd_rows.push(lines.len() as u16);
@@ -2719,12 +2844,22 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         theme::border(),
     )));
 
+    let tags_hint = if inner.width >= HEADER_LABEL_MIN_WIDTH {
+        Some(tr(
+            app,
+            "(多标签使用 ; 或 , 隔开)",
+            "(separate tags with ; or ,)",
+        ))
+    } else {
+        None
+    };
     field_y.push((F_TAGS, lines.len() as u16));
     lines.push(field_line(
         tags_label,
         &form.tags,
         form.focus == F_TAGS,
         false,
+        tags_hint,
     ));
     field_y.push((F_DESC, lines.len() as u16));
     lines.push(field_line(
@@ -2732,9 +2867,13 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         &form.description,
         form.focus == F_DESC,
         false,
+        None,
     ));
 
-    let shown = lines.into_iter().take(field_rows as usize).collect::<Vec<_>>();
+    let shown = lines
+        .into_iter()
+        .take(field_rows as usize)
+        .collect::<Vec<_>>();
     f.render_widget(
         Paragraph::new(Text::from(shown)),
         Rect::new(inner.x, inner.y, inner.width, field_rows),
@@ -2897,7 +3036,13 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         .min(full_area.width as u32) as u16;
     let inner_w_est = width.saturating_sub(4);
     let btn_rows = button_rows_needed(inner_w_est, &buttons);
-    let desired_rows = fields.len() as u16 + 2 + 6 + btn_rows + u16::from(state.error.is_some());
+    let open_extra = app
+        .select
+        .as_ref()
+        .map(|sel| sel.options.len() as u16 + 2)
+        .unwrap_or(0);
+    let desired_rows =
+        fields.len() as u16 + 2 + 6 + btn_rows + open_extra + u16::from(state.error.is_some());
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(tr(app, "设置", "Settings"), area);
@@ -2919,10 +3064,16 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let icons = icons();
     for (idx, display_name, shown) in fields {
         if idx == S_LAYOUT {
-            lines.push(section_line(tr(app, "外观", "Appearance"), inner.width as usize));
+            lines.push(section_line(
+                tr(app, "外观", "Appearance"),
+                inner.width as usize,
+            ));
         }
         if idx == S_CONFIRM {
-            lines.push(section_line(tr(app, "行为", "Behavior"), inner.width as usize));
+            lines.push(section_line(
+                tr(app, "行为", "Behavior"),
+                inner.width as usize,
+            ));
         }
         let focused = state.focus == idx;
         let value_w = (inner.width as usize).saturating_sub(3 + name_w).max(4);
@@ -2954,12 +3105,22 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             }
         }
         lines.push(Line::from(spans));
+        // Reserve rows for the open dropdown directly under its field so
+        // options never overlap neighboring fields.
+        if let Some(sel) = app.select.as_ref() {
+            if sel.field == idx {
+                for _ in 0..sel.options.len() + 2 {
+                    lines.push(Line::from(""));
+                }
+            }
+        }
     }
     let fields_h = inner.height.saturating_sub(btn_rows + 1);
     f.render_widget(
         Paragraph::new(Text::from(lines)),
         Rect::new(inner.x, inner.y, inner.width, fields_h),
     );
+    let mut open_select_rect: Option<Rect> = None;
     for (idx, line_no, label) in &select_rows {
         if *line_no >= fields_h {
             continue;
@@ -2970,7 +3131,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             .as_ref()
             .map(|sel| sel.field == *idx)
             .unwrap_or(false);
-        draw_select_box(
+        let rect = draw_select_box(
             f,
             app,
             inner.x + name_w as u16 + 3,
@@ -2980,6 +3141,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             *idx,
             open,
         );
+        if open {
+            open_select_rect = Some(rect);
+        }
     }
     for (idx, row) in &field_rows {
         if *row < fields_h {
@@ -2998,6 +3162,9 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    if let (Some(sel), Some(anchor)) = (app.select.clone(), open_select_rect) {
+        draw_select_dropdown(f, app, anchor, &sel);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3037,7 +3204,9 @@ impl Drop for TermGuard {
 }
 
 fn install_signal_handlers() {
-    crate::platform::current().signals().install_shutdown_handlers();
+    crate::platform::current()
+        .signals()
+        .install_shutdown_handlers();
 }
 
 fn shutdown_requested() -> bool {
@@ -3167,7 +3336,10 @@ mod tests {
     fn test_app() -> App {
         let dir = tempfile::tempdir().unwrap();
         let vars = vec![
-            ("HOME".to_string(), dir.path().to_string_lossy().into_owned()),
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
             (
                 "REX_SNIPPETS_DATA_DIR".to_string(),
                 dir.path().join("data").to_string_lossy().into_owned(),
@@ -3175,6 +3347,35 @@ mod tests {
         ];
         let paths = Paths::resolve(&vars);
         App::new(paths, BridgeClient::new("/tmp/none.sock"))
+    }
+
+    fn render_text(app: &mut App, width: u16, height: u16) -> String {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_main(f, app, area);
+                if app.modal.is_some() {
+                    draw_modal(f, app, area);
+                }
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let mut out = String::new();
+        for y in 0..height {
+            let mut x = 0u16;
+            while x < width {
+                let sym = buf.cell((x, y)).map(|c| c.symbol()).unwrap_or(" ");
+                out.push_str(sym);
+                let span = UnicodeWidthStr::width(sym).max(1) as u16;
+                x = x.saturating_add(span);
+            }
+            out.push('\n');
+        }
+        out
     }
 
     #[test]
@@ -3192,9 +3393,13 @@ mod tests {
     #[test]
     fn hit_at_finds_first_matching_rect() {
         let mut app = test_app();
-        app.hits.push((Rect::new(0, 0, 3, 1), HitAction::Button(Btn::New)));
+        app.hits
+            .push((Rect::new(0, 0, 3, 1), HitAction::Button(Btn::New)));
         app.hits.push((Rect::new(0, 5, 10, 2), HitAction::Row(7)));
-        assert!(matches!(hit_at(&app, 1, 0), Some(HitAction::Button(Btn::New))));
+        assert!(matches!(
+            hit_at(&app, 1, 0),
+            Some(HitAction::Button(Btn::New))
+        ));
         assert!(matches!(hit_at(&app, 5, 6), Some(HitAction::Row(7))));
         assert!(hit_at(&app, 50, 50).is_none());
     }
@@ -3204,7 +3409,6 @@ mod tests {
         assert_eq!(truncate_width("abcdef", 4), "abc…");
         assert_eq!(pad_display("ab", 4), "ab  ");
     }
-
 
     #[test]
     fn settings_reset_fills_defaults_and_marks_pending() {
@@ -3244,9 +3448,7 @@ mod tests {
         use ratatui::Terminal;
         let mut app = test_app();
         let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
-        terminal
-            .draw(|f| draw_main(f, &mut app, f.area()))
-            .unwrap();
+        terminal.draw(|f| draw_main(f, &mut app, f.area())).unwrap();
         assert!(
             app.hits
                 .iter()
@@ -3254,14 +3456,13 @@ mod tests {
             "header should expose a layout button"
         );
         app.settings.effective.panel_layout = "sidecar".into();
-        terminal
-            .draw(|f| draw_main(f, &mut app, f.area()))
-            .unwrap();
+        terminal.draw(|f| draw_main(f, &mut app, f.area())).unwrap();
         // Sidecar layout draws a single list column, no detail pane hits.
         assert!(app
             .hits
             .iter()
-            .any(|(_, h)| matches!(h, HitAction::Row(_)) || matches!(h, HitAction::Button(Btn::Layout))));
+            .any(|(_, h)| matches!(h, HitAction::Row(_))
+                || matches!(h, HitAction::Button(Btn::Layout))));
     }
 
     #[test]
@@ -3291,7 +3492,10 @@ mod tests {
                 draw_modal(f, &mut app, area);
             })
             .unwrap();
-        assert!(matches!(app.hits.first(), Some((_, HitAction::SelectOption(_)))));
+        assert!(matches!(
+            app.hits.first(),
+            Some((_, HitAction::SelectOption(_)))
+        ));
     }
 
     #[test]
@@ -3301,7 +3505,10 @@ mod tests {
         let mut app = test_app();
         let dir = tempfile::tempdir().unwrap();
         let vars = vec![
-            ("HOME".to_string(), dir.path().to_string_lossy().into_owned()),
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
             (
                 "REX_SNIPPETS_DATA_DIR".to_string(),
                 dir.path().join("data").to_string_lossy().into_owned(),
@@ -3315,9 +3522,7 @@ mod tests {
         .unwrap();
         app.refresh_data(None);
         let mut terminal = Terminal::new(TestBackend::new(110, 30)).unwrap();
-        terminal
-            .draw(|f| draw_main(f, &mut app, f.area()))
-            .unwrap();
+        terminal.draw(|f| draw_main(f, &mut app, f.area())).unwrap();
         assert!(
             app.hits
                 .iter()
@@ -3350,7 +3555,10 @@ mod tests {
         use std::io::{BufRead, BufReader, Write};
         let dir = tempfile::tempdir().unwrap();
         let vars = vec![
-            ("HOME".to_string(), dir.path().to_string_lossy().into_owned()),
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
             (
                 "REX_SNIPPETS_DATA_DIR".to_string(),
                 dir.path().join("data").to_string_lossy().into_owned(),
@@ -3370,29 +3578,34 @@ mod tests {
         .unwrap();
         // Fake bridge so save_settings can rebuild the panel (switch_layout).
         let sock = dir.path().join("bridge.sock");
-        let listener = crate::platform::current().ipc().bind_listener(&sock).unwrap();
-        std::thread::spawn(move || {
-            loop {
-                let Ok(stream) = listener.accept_stream() else { break };
-                let Ok(cloned) = stream.clone_stream() else { continue };
-                let mut stream = stream;
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(cloned);
-                    let mut line = String::new();
-                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                        let id = serde_json::from_str::<serde_json::Value>(line.trim())
-                            .ok()
-                            .and_then(|v| v.get("id").cloned())
-                            .unwrap_or(serde_json::Value::Null);
-                        let resp = serde_json::json!({"id": id, "ok": true, "result": {}});
-                        if stream.write_all(format!("{resp}\n").as_bytes()).is_err() {
-                            break;
-                        }
-                        let _ = stream.flush();
-                        line.clear();
+        let listener = crate::platform::current()
+            .ipc()
+            .bind_listener(&sock)
+            .unwrap();
+        std::thread::spawn(move || loop {
+            let Ok(stream) = listener.accept_stream() else {
+                break;
+            };
+            let Ok(cloned) = stream.clone_stream() else {
+                continue;
+            };
+            let mut stream = stream;
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(cloned);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let id = serde_json::from_str::<serde_json::Value>(line.trim())
+                        .ok()
+                        .and_then(|v| v.get("id").cloned())
+                        .unwrap_or(serde_json::Value::Null);
+                    let resp = serde_json::json!({"id": id, "ok": true, "result": {}});
+                    if stream.write_all(format!("{resp}\n").as_bytes()).is_err() {
+                        break;
                     }
-                });
-            }
+                    let _ = stream.flush();
+                    line.clear();
+                }
+            });
         });
         let mut app = App::new(paths.clone(), BridgeClient::new(&sock.to_string_lossy()));
         assert!((app.effective().overlay_ratio - 0.5).abs() < 1e-9);
@@ -3411,6 +3624,134 @@ mod tests {
         assert_eq!(saved.overlay_ratio, Some(0.70));
         assert_eq!(saved.language.as_deref(), Some("auto"));
         assert_eq!(saved.confirm_delete, Some(true));
+    }
+
+    #[test]
+    fn settings_ctrl_r_resets_pending_defaults() {
+        let mut app = test_app();
+        app.open_settings();
+        let mut state = match app.modal.clone().unwrap() {
+            Modal::Settings(s) => s,
+            _ => unreachable!(),
+        };
+        state.overlay_ratio = "0.90".into();
+        state.language = "en-US".into();
+        state.confirm_delete = false;
+        let key = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        app.modal = handle_settings_key(&mut app, state, key);
+        match app.modal.clone().unwrap() {
+            Modal::Settings(s) => {
+                assert_eq!(s.overlay_ratio, "0.70");
+                assert_eq!(s.language, "auto");
+                assert!(s.confirm_delete);
+                assert!(s.reset_pending);
+            }
+            _ => panic!("expected settings modal"),
+        }
+    }
+
+    #[test]
+    fn settings_dropdown_does_not_overlap_fields() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let mut app = test_app();
+        app.open_settings();
+        if let Some(Modal::Settings(st)) = app.modal.as_mut() {
+            st.focus = S_LAYOUT;
+        }
+        app.select = Some(SelectState {
+            field: S_LAYOUT,
+            settings: true,
+            options: vec![
+                ("sidecar".to_string(), "侧边栏".to_string()),
+                ("overlay".to_string(), "浮层".to_string()),
+            ],
+            current: 1,
+            cursor: 1,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                draw_main(f, &mut app, area);
+                draw_modal(f, &mut app, area);
+            })
+            .unwrap();
+        let options: Vec<Rect> = app
+            .hits
+            .iter()
+            .filter_map(|(rect, hit)| matches!(hit, HitAction::SelectOption(_)).then_some(*rect))
+            .collect();
+        assert_eq!(options.len(), 2, "dropdown options should be clickable");
+        for opt in &options {
+            for (rect, hit) in &app.hits {
+                if matches!(hit, HitAction::SelectOption(_)) {
+                    continue;
+                }
+                let overlaps = opt.x < rect.x + rect.width
+                    && rect.x < opt.x + opt.width
+                    && opt.y < rect.y + rect.height
+                    && rect.y < opt.y + opt.height;
+                assert!(!overlaps, "option overlaps {hit:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn delete_confirm_uses_english_punctuation() {
+        let mut app = test_app();
+        app.lang = "en-US";
+        app.modal = Some(Modal::DeleteConfirm { focus: 0 });
+        let text = render_text(&mut app, 100, 30);
+        assert!(text.contains("Delete \""), "text: {text}");
+        assert!(!text.contains('「'), "text: {text}");
+    }
+
+    #[test]
+    fn help_lines_wrap_with_hanging_indent() {
+        let wrapped = wrap_help_lines(
+            "  key      a very long help description that wraps across lines",
+            20,
+        );
+        assert!(wrapped.len() > 1, "wrapped: {wrapped:?}");
+        for line in &wrapped {
+            assert!(
+                UnicodeWidthStr::width(line.as_str()) <= 20,
+                "too wide: {line}"
+            );
+            assert!(line.starts_with("  "), "indent lost: {line}");
+        }
+    }
+
+    #[test]
+    fn row_keeps_name_readable_in_default_overlay() {
+        let mut app = test_app();
+        let dir = tempfile::tempdir().unwrap();
+        let vars = vec![
+            (
+                "HOME".to_string(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            (
+                "REX_SNIPPETS_DATA_DIR".to_string(),
+                dir.path().join("data").to_string_lossy().into_owned(),
+            ),
+        ];
+        app.paths = Paths::resolve(&vars);
+        storage::update_snippets(&app.paths, |f| {
+            f.snippets.push(Snippet::new(
+                "my-snippet",
+                "echo hi",
+                vec!["demo".into(), "test".into()],
+                "",
+            ));
+            Ok(())
+        })
+        .unwrap();
+        app.refresh_data(None);
+        let text = render_text(&mut app, 80, 24);
+        assert!(text.contains("my-snippet"), "name truncated: {text}");
+        assert!(!text.contains("my-snipp…"), "name truncated: {text}");
     }
 
     #[test]

@@ -34,6 +34,10 @@ Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
 - Rex server with a local endpoint (Unix socket on Linux / macOS, named pipe or
   loopback TCP on Windows)
+- **Inserting / running commands requires Rex server 1.1.0-preview (API rev 69)
+  or newer**, which provides the terminal `input` method; Rex 1.0.x stable lacks
+  it, so insert/run fails there while browsing, searching and editing snippets
+  still work
 - Rust toolchain when building from source
 
 ## Install
@@ -124,7 +128,8 @@ simple `i` symbol and shows the version, repository link and scrollable help.
 | `q` / `Esc` | Close the panel |
 
 Form fields: `名称` (optional), `命令` (required, multi-line rounded box where
-`Enter` inserts a newline), `标签`, `备注` (placed last). `Tab`/`↑↓` moves
+`Enter` inserts a newline), `标签`, `备注` (placed last). Separate tags with a
+comma or semicolon (`,` / `;`, full-width forms also work). `Tab`/`↑↓` moves
 between fields, `Ctrl+S` saves, `Esc` cancels, and the bottom row holds
 `取消` / `保存`.
 

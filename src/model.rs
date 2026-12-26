@@ -101,7 +101,7 @@ impl Snippet {
 
 pub fn parse_tags(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for part in raw.split(',') {
+    for part in raw.split([',', ';', '；', '，', '\n']) {
         let t = part.trim();
         if !t.is_empty() && !out.iter().any(|x| x == t) {
             out.push(t.to_string());
@@ -151,6 +151,15 @@ mod tests {
         assert_eq!(
             parse_tags(" git , wip,git,, "),
             vec!["git".to_string(), "wip".to_string()]
+        );
+        assert_eq!(
+            parse_tags("git; wip；git，demo\nextra"),
+            vec![
+                "git".to_string(),
+                "wip".to_string(),
+                "demo".to_string(),
+                "extra".to_string()
+            ]
         );
         assert!(parse_tags("").is_empty());
     }
