@@ -10,22 +10,18 @@
 布局与 rex-ssh 一致），用来保存常用命令，支持搜索、新建 / 编辑 / 删除、插入到聚焦终端以及立即运行。
 由 Lua 插件入口、Rust 桥接进程和 ratatui TUI 组成。
 
+## 界面截图
+
+![rex-snippets 面板](assets/screenshots/panel-zh.png)
+
 ## 功能
 
-- 面板支持侧边栏 / 浮层两种布局（macOS 用 `cmd+option+i`，Linux 用 `ctrl+alt+i` 开关），
-  顶栏「布局」按钮或 `l` 键切换；侧边栏停靠在终端旁边，浮层居中显示
-- 按名称、标签、命令和备注搜索（`/`，`Ctrl+U` 清空）
-- 新建、编辑、删除 Snippet，带校验和删除确认
-- 表单内命令支持多行编辑（`Enter` 插入换行）
-- 把命令插入到聚焦终端但不回车（`Enter`），或写入并回车立即运行（`Ctrl+R`）
-- 选中或鼠标悬浮时显示行尾操作：`↵ 插入`、`⏵ 运行`、`✎ 编辑`、`× 删除`；
-  双击行可直接插入
-- 标签在列表中跟在名称后面以暗色 `#tag` 展示，详情中同样展示
-- 设置：面板布局（侧边栏 / 浮层）、侧边栏比例或悬浮窗比例（0.05–0.90）、语言、删除前确认
-- 关于弹窗（`?` 或右下角 `i`）：显示版本号、GitHub 仓库链接和可滚动的使用帮助
-- 鼠标与键盘操作（点击、悬浮、滚轮、`PgUp`/`PgDn`、弹窗）
-- 中英双语界面（`en-US` / `zh-CN`），纯 JSON 存储：
-  `~/.local/share/rex-snippets/snippets.json`
+- 侧边栏 / 浮层两种布局（macOS `cmd+option+i`，Linux `ctrl+alt+i`），用顶栏布局按钮或 `l` 切换
+- 按名称、标签、命令和备注搜索（`/`）
+- 新建、编辑、删除 Snippet，带校验；命令支持多行编辑
+- 把命令插入到聚焦终端（`Enter`），或插入并回车立即运行（`Ctrl+R`）
+- 选中或悬浮时提供插入 / 运行 / 编辑 / 删除行操作；双击行直接插入
+- 支持鼠标与键盘、中英双语界面（`en-US` / `zh-CN`），纯 JSON 存储：`~/.local/share/rex-snippets/snippets.json`
 
 ## 依赖
 
@@ -135,6 +131,7 @@ require("rex-snippets").setup{
   Windows 为 `%LOCALAPPDATA%\rex-snippets`
 - `~/.local/share/rex-snippets/settings.json`：面板设置
 - `assets/logo/`：logo 资源（应用图标、吉祥物、wordmark、深浅横幅）
+- `assets/screenshots/`：README 截图
 
 ## 开发
 

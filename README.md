@@ -12,23 +12,18 @@ commands, with search, create / edit / delete, insert into the focused terminal
 and run immediately.
 Built with a Lua plugin entry, a small Rust bridge and a ratatui TUI.
 
+## Screenshots
+
+![rex-snippets panel](assets/screenshots/panel-en.png)
+
 ## Features
 
-- Sidecar or overlay panel (`cmd+option+i` on macOS, `ctrl+alt+i` on Linux to toggle); switch with the header Layout button or `l`; sidecar docks beside the terminal, overlay floats centered
-- Search across name, tags, command and notes (`/`, `Ctrl+U` clears)
-- Create, edit and delete snippets with validation and delete confirmation
-- Multi-line command editor in the form (`Enter` inserts a newline)
-- Insert the command into the focused terminal without pressing Enter (`Enter`)
-  or run it immediately (`Ctrl+R`)
-- Row actions on the selected or hovered row: `↵ 插入`, `⏵ 运行`, `✎ 编辑`,
-  `× 删除`; double-click a row to insert
-- Tags shown after the name as muted `#tag` labels in the list and detail
-- Settings: panel layout (sidecar / overlay), sidecar ratio or overlay ratio (0.05–0.90), language, confirm before delete
-- About dialog (`?` or the bottom-right `i`): version, GitHub repository link
-  and scrollable usage help
-- Mouse and keyboard support (click, hover, wheel, `PgUp`/`PgDn`, modals)
-- Bilingual UI (`en-US` / `zh-CN`), plain JSON storage at
-  `~/.local/share/rex-snippets/snippets.json`
+- Sidecar or overlay panel (`cmd+option+i` on macOS, `ctrl+alt+i` on Linux), switchable with the Layout button or `l`
+- Search by name, tags, command and notes (`/`)
+- Create, edit and delete snippets with validation; multi-line command editing
+- Insert the command into the focused terminal (`Enter`) or insert and run it immediately (`Ctrl+R`)
+- Row actions to insert, run, edit and delete; double-click a row to insert
+- Mouse and keyboard support, bilingual UI (`en-US` / `zh-CN`), JSON storage at `~/.local/share/rex-snippets/snippets.json`
 
 ## Requirements
 
@@ -149,6 +144,7 @@ Version: `rex-snippets version`, `-V` or `--version` prints
   `%LOCALAPPDATA%\rex-snippets` on Windows
 - `~/.local/share/rex-snippets/settings.json`: panel settings
 - `assets/logo/`: logo assets (app icon, mascot, wordmark, banners)
+- `assets/screenshots/`: README screenshots
 
 ## Development
 
