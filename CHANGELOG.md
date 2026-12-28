@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Ship `init.lua` and `bridge.lua` as release assets and download them from the
+  release in `install.sh` (with a repository-source fallback) when there is no
+  local checkout.
+
 ## v0.3.1
 
 - Fix `install.sh` when run through `curl ... | bash`: guard `BASH_SOURCE[0]`

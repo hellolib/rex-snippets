@@ -78,6 +78,11 @@ fi
 
 REPO_SLUG="${REX_SNIPPETS_REPO:-hellolib/rex-snippets}"
 VERSION="${REX_SNIPPETS_VERSION:-latest}"
+if [ "$VERSION" = "latest" ]; then
+  BASE_URL="https://github.com/$REPO_SLUG/releases/latest/download"
+else
+  BASE_URL="https://github.com/$REPO_SLUG/releases/download/$VERSION"
+fi
 SCRIPT_DIR=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,10 +108,14 @@ else
     latest) RAW_REF="main" ;;
     *) RAW_REF="$VERSION" ;;
   esac
-  RAW_BASE="https://raw.githubusercontent.com/$REPO_SLUG/$RAW_REF/lua"
-  info "download Lua plugin from $RAW_BASE"
-  curl -fsSL "$RAW_BASE/init.lua" -o "$CODE_DIR/lua/init.lua" || die "failed to download $RAW_BASE/init.lua"
-  curl -fsSL "$RAW_BASE/bridge.lua" -o "$CODE_DIR/lua/bridge.lua" || die "failed to download $RAW_BASE/bridge.lua"
+  info "download Lua plugin"
+  for name in init.lua bridge.lua; do
+    if ! curl -fsSL --retry 3 --retry-delay 1 "$BASE_URL/$name" -o "$CODE_DIR/lua/$name"; then
+      warn "could not download $BASE_URL/$name; trying repository source"
+      RAW_URL="https://raw.githubusercontent.com/$REPO_SLUG/$RAW_REF/lua/$name"
+      curl -fsSL --retry 3 --retry-delay 1 "$RAW_URL" -o "$CODE_DIR/lua/$name" || die "failed to download $RAW_URL"
+    fi
+  done
 fi
 cp -f "$CODE_DIR/lua/init.lua" "$CODE_DIR/init.lua"
 cp -f "$CODE_DIR/lua/bridge.lua" "$CODE_DIR/bridge.lua"
@@ -143,11 +152,6 @@ else
     *) die "unsupported architecture: $ARCH" ;;
   esac
   ASSET="rex-snippets-${OS_NAME}-${ARCH_NAME}"
-  if [ "$VERSION" = "latest" ]; then
-    BASE_URL="https://github.com/$REPO_SLUG/releases/latest/download"
-  else
-    BASE_URL="https://github.com/$REPO_SLUG/releases/download/$VERSION"
-  fi
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
   info "download $ASSET"

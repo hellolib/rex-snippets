@@ -65,6 +65,7 @@ jobs:
           cp install.sh uninstall.sh dist/
           chmod 0755 dist/install.sh dist/uninstall.sh
           cp install.ps1 dist/
+          cp lua/init.lua lua/bridge.lua dist/
       - name: Generate SHA256SUMS
         run: |
           cd dist
