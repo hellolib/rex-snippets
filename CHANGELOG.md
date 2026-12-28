@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.2
 
 - Ship `init.lua` and `bridge.lua` as release assets and download them from the
   release in `install.sh` (with a repository-source fallback) when there is no
