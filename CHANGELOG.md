@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.1
 
 - Fix `install.sh` when run through `curl ... | bash`: guard `BASH_SOURCE[0]`
   under `set -u` and download `lua/init.lua` and `lua/bridge.lua` when there is
