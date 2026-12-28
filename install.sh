@@ -36,10 +36,8 @@ done
 
 case "$(uname -s 2>/dev/null || echo unknown)" in
   MINGW*|MSYS*|CYGWIN*)
-    if [ -f "$(dirname "${BASH_SOURCE[0]}")/install.ps1" ]; then
-      echo "install.sh: Windows detected, use install.ps1 (powershell -ExecutionPolicy Bypass -File install.ps1)" >&2
-      exit 2
-    fi
+    echo "install.sh: Windows detected, use install.ps1 (powershell -ExecutionPolicy Bypass -File install.ps1)" >&2
+    exit 2
     ;;
 esac
 
@@ -78,7 +76,16 @@ else
   REX_CONFIG_DIR="$CONFIG_HOME/rex"
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_SLUG="${REX_SNIPPETS_REPO:-hellolib/rex-snippets}"
+VERSION="${REX_SNIPPETS_VERSION:-latest}"
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+LOCAL_REPO=""
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/lua/init.lua" ] && [ -f "$SCRIPT_DIR/lua/bridge.lua" ]; then
+  LOCAL_REPO="$SCRIPT_DIR"
+fi
 CODE_DIR="${REX_SNIPPETS_CODE_DIR:-$REX_CONFIG_DIR/rex-snippets}"
 DATA_DIR="${REX_SNIPPETS_DATA_DIR:-$DATA_HOME/rex-snippets}"
 BIN_PATH="${REX_SNIPPETS_BIN:-$HOME_DIR/.local/bin/rex-snippets}"
@@ -88,8 +95,19 @@ mkdir -p "$(dirname "$BIN_PATH")" "$REX_CONFIG_DIR"
 
 info "install code to $CODE_DIR"
 mkdir -p "$CODE_DIR/lua"
-cp -f "$SCRIPT_DIR/lua/init.lua" "$CODE_DIR/lua/init.lua"
-cp -f "$SCRIPT_DIR/lua/bridge.lua" "$CODE_DIR/lua/bridge.lua"
+if [ -n "$LOCAL_REPO" ]; then
+  cp -f "$LOCAL_REPO/lua/init.lua" "$CODE_DIR/lua/init.lua"
+  cp -f "$LOCAL_REPO/lua/bridge.lua" "$CODE_DIR/lua/bridge.lua"
+else
+  case "$VERSION" in
+    latest) RAW_REF="main" ;;
+    *) RAW_REF="$VERSION" ;;
+  esac
+  RAW_BASE="https://raw.githubusercontent.com/$REPO_SLUG/$RAW_REF/lua"
+  info "download Lua plugin from $RAW_BASE"
+  curl -fsSL "$RAW_BASE/init.lua" -o "$CODE_DIR/lua/init.lua" || die "failed to download $RAW_BASE/init.lua"
+  curl -fsSL "$RAW_BASE/bridge.lua" -o "$CODE_DIR/lua/bridge.lua" || die "failed to download $RAW_BASE/bridge.lua"
+fi
 cp -f "$CODE_DIR/lua/init.lua" "$CODE_DIR/init.lua"
 cp -f "$CODE_DIR/lua/bridge.lua" "$CODE_DIR/bridge.lua"
 
@@ -106,6 +124,7 @@ if [ -n "${REX_SNIPPETS_BIN_SRC:-}" ]; then
   info "install local binary $REX_SNIPPETS_BIN_SRC"
   install_binary_atomic "$REX_SNIPPETS_BIN_SRC"
 elif [ "$FROM_SOURCE" = "1" ]; then
+  [ -n "$SCRIPT_DIR" ] || die "--from-source needs install.sh in a repository checkout"
   command -v cargo >/dev/null 2>&1 || die "cargo is required for --from-source"
   info "build release binary with cargo"
   (cd "$SCRIPT_DIR" && cargo build --release --offline)
@@ -123,8 +142,6 @@ else
     aarch64|arm64) ARCH_NAME="aarch64" ;;
     *) die "unsupported architecture: $ARCH" ;;
   esac
-  REPO_SLUG="${REX_SNIPPETS_REPO:-hellolib/rex-snippets}"
-  VERSION="${REX_SNIPPETS_VERSION:-latest}"
   ASSET="rex-snippets-${OS_NAME}-${ARCH_NAME}"
   if [ "$VERSION" = "latest" ]; then
     BASE_URL="https://github.com/$REPO_SLUG/releases/latest/download"

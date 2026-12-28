@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix `install.sh` when run through `curl ... | bash`: guard `BASH_SOURCE[0]`
+  under `set -u` and download `lua/init.lua` and `lua/bridge.lua` when there is
+  no local checkout beside the script.
+
 ## v0.3.0
 
 - Inline status lines (form validation errors, settings errors, ssh group input
