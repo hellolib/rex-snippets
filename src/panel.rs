@@ -2835,7 +2835,9 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             false,
         ),
     ];
-    let status_h = u16::from(form.error.is_some());
+    // Inline error keeps one blank row above (separating it from the fields)
+    // and one below (separating it from the buttons).
+    let status_h = if form.error.is_some() { 2 } else { 0 };
     let name_label = tr(app, "名称", "Name");
     let cmd_label = tr(app, "命令", "Command");
     let tags_label = tr(app, "标签", "Tags");
@@ -2984,7 +2986,18 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             used += 1;
         }
         if cmd_clear && i + 1 == cmd_line_count {
-            clear_hits.push((F_COMMAND, lines.len() as u16, input_x + 2 + used + 1));
+            // The clear glyph sits at the right edge of the box, not glued to
+            // the end of the command text.
+            let pad = inner_text_w.saturating_sub(used + 2);
+            if pad > 0 {
+                spans.push(Span::styled(" ".repeat(pad), theme::text()));
+                used += pad;
+            }
+            clear_hits.push((
+                F_COMMAND,
+                lines.len() as u16,
+                input_x + 2 + inner_text_w - 2,
+            ));
             spans.push(Span::styled(
                 format!(" {}", icons.get(Icon::Close)),
                 theme::secondary(),
@@ -3226,8 +3239,8 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         .as_ref()
         .map(|sel| sel.options.len() as u16 + 2)
         .unwrap_or(0);
-    let desired_rows =
-        fields.len() as u16 + 2 + 3 + btn_rows + open_extra + u16::from(state.error.is_some());
+    let status_h = if state.error.is_some() { 2 } else { 0 };
+    let desired_rows = fields.len() as u16 + 2 + 3 + btn_rows + open_extra + status_h;
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(tr(app, "设置", "Settings"), area);
@@ -3354,7 +3367,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     }
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
     if let Some(err) = &state.error {
-        let y = btn_y.saturating_sub(1).max(inner.y);
+        let y = btn_y.saturating_sub(2).max(inner.y);
         f.render_widget(
             Paragraph::new(truncate_width(err, inner.width as usize)).style(theme::error()),
             Rect::new(inner.x, y, inner.width, 1),
@@ -3609,6 +3622,45 @@ mod tests {
         ));
         assert!(matches!(hit_at(&app, 5, 6), Some(HitAction::Row(7))));
         assert!(hit_at(&app, 50, 50).is_none());
+    }
+
+    fn inner_blank(line: &str) -> bool {
+        line.trim()
+            .trim_matches(|c| c == '│' || c == '╭' || c == '╮' || c == '╰' || c == '╯')
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .is_empty()
+    }
+
+    #[test]
+    fn inline_error_keeps_one_blank_row_above_and_below() {
+        let mut app = test_app();
+        let mut form = FormState::new();
+        form.error = Some("命令不能为空".into());
+        app.modal = Some(Modal::Form(form));
+        let text = render_text(&mut app, 80, 24);
+        let lines: Vec<&str> = text.lines().collect();
+        let err_idx = lines
+            .iter()
+            .position(|l| l.contains("命令不能为空"))
+            .expect("error line");
+        assert!(inner_blank(lines[err_idx - 1]), "blank above error:\n{text}");
+        assert!(inner_blank(lines[err_idx + 1]), "blank below error:\n{text}");
+
+        let mut app = test_app();
+        app.open_settings();
+        if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.error = Some("bad ratio".into());
+        }
+        let text = render_text(&mut app, 80, 24);
+        let lines: Vec<&str> = text.lines().collect();
+        let err_idx = lines
+            .iter()
+            .position(|l| l.contains("bad ratio"))
+            .expect("settings error line");
+        assert!(inner_blank(lines[err_idx - 1]), "blank above error:\n{text}");
+        assert!(inner_blank(lines[err_idx + 1]), "blank below error:\n{text}");
     }
 
     #[test]
