@@ -87,6 +87,7 @@ require("rex-snippets").setup{
   panel_ratio = 0.30,        -- sidecar width ratio (panel_layout = "sidecar")
   overlay_ratio = 0.70,      -- overlay width/height share of the window
   language = "auto",      -- "auto", "zh-CN", or "en-US"
+  show_key_hints = true, -- false: hide bottom-bar and dialog key hints
 }
 ```
 

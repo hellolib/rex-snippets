@@ -46,6 +46,8 @@ pub struct SettingsFile {
     pub language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm_delete: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_key_hints: Option<bool>,
 }
 
 impl Snippet {

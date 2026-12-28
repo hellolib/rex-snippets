@@ -270,10 +270,11 @@ const S_RATIO: usize = 1;
 const S_OVERLAY_RATIO: usize = 2;
 const S_LANGUAGE: usize = 3;
 const S_CONFIRM: usize = 4;
-const S_BTN_SAVE: usize = 5;
-const S_BTN_RESET: usize = 6;
-const S_BTN_CANCEL: usize = 7;
-const S_FIELDS: usize = 8;
+const S_HINTS: usize = 5;
+const S_BTN_SAVE: usize = 6;
+const S_BTN_RESET: usize = 7;
+const S_BTN_CANCEL: usize = 8;
+const S_FIELDS: usize = 9;
 
 #[derive(Debug, Clone)]
 struct SettingsState {
@@ -282,6 +283,7 @@ struct SettingsState {
     overlay_ratio: String,
     language: String,
     confirm_delete: bool,
+    show_key_hints: bool,
     focus: usize,
     error: Option<String>,
     reset_pending: bool,
@@ -608,6 +610,7 @@ impl App {
             overlay_ratio: format!("{:.2}", eff.overlay_ratio),
             language: eff.language.clone(),
             confirm_delete: eff.confirm_delete,
+            show_key_hints: eff.show_key_hints,
             focus: S_LAYOUT,
             error: None,
             reset_pending: false,
@@ -624,6 +627,7 @@ impl App {
             overlay_ratio: format!("{:.2}", eff.overlay_ratio),
             language: eff.language,
             confirm_delete: eff.confirm_delete,
+            show_key_hints: eff.show_key_hints,
             focus,
             error: None,
             reset_pending: true,
@@ -713,6 +717,7 @@ impl App {
             overlay_ratio,
             language: state.language.clone(),
             confirm_delete: state.confirm_delete,
+            show_key_hints: state.show_key_hints,
         };
         let old = self.effective().clone();
         let layout_changed = old.panel_layout != eff.panel_layout
@@ -908,6 +913,20 @@ fn settings_select_options(
             let current = if state.confirm_delete { 1 } else { 0 };
             Some((options, current))
         }
+        S_HINTS => {
+            let options = vec![
+                (
+                    "off".to_string(),
+                    crate::settings::t(lang, "关", "Off").to_string(),
+                ),
+                (
+                    "on".to_string(),
+                    crate::settings::t(lang, "开", "On").to_string(),
+                ),
+            ];
+            let current = if state.show_key_hints { 1 } else { 0 };
+            Some((options, current))
+        }
         _ => None,
     }
 }
@@ -925,6 +944,7 @@ fn settings_apply_select(state: &mut SettingsState, field: usize, value: &str) {
         }
         S_LANGUAGE => state.language = value.to_string(),
         S_CONFIRM => state.confirm_delete = value == "on",
+        S_HINTS => state.show_key_hints = value == "on",
         _ => {}
     }
 }
@@ -1076,7 +1096,7 @@ fn handle_settings_key(app: &mut App, mut state: SettingsState, key: KeyEvent) -
                     Some(Modal::Settings(next))
                 }
                 S_BTN_CANCEL => None,
-                S_LAYOUT | S_LANGUAGE | S_CONFIRM => {
+                S_LAYOUT | S_LANGUAGE | S_CONFIRM | S_HINTS => {
                     app.select = open_settings_select(&state, state.focus, app.lang);
                     Some(Modal::Settings(state))
                 }
@@ -1608,6 +1628,51 @@ fn button_rows_needed(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 
     rows
 }
 
+fn button_row_groups(width: u16, buttons: &[(Btn, String, bool, bool)]) -> Vec<(usize, usize)> {
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    let mut x: u16 = 0;
+    for (i, (_, label, _, _)) in buttons.iter().enumerate() {
+        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
+        if i > start && x + need_w > width {
+            groups.push((start, i));
+            start = i;
+            x = 0;
+        }
+        x = x.saturating_add(need_w + 1);
+    }
+    if start < buttons.len() {
+        groups.push((start, buttons.len()));
+    }
+    groups
+}
+
+fn last_button_row_width(width: u16, buttons: &[(Btn, String, bool, bool)]) -> u16 {
+    let groups = button_row_groups(width, buttons);
+    match groups.last() {
+        Some((a, b)) => buttons_row_width(&buttons[*a..*b]),
+        None => 0,
+    }
+}
+
+/// Key-hint line in the bottom-left of a modal. Buttons are always
+/// right-aligned (every wrapped row too), so the left of the button row is
+/// free; draw the muted hint there when at least 12 columns remain.
+fn draw_modal_key_hint(f: &mut Frame, app: &App, inner: Rect, y: u16, row_w: u16, text: &str) {
+    if !app.effective().show_key_hints {
+        return;
+    }
+    let free = inner.width.saturating_sub(row_w).saturating_sub(1);
+    if free < 12 {
+        return;
+    }
+    let shown = truncate_width(text, free as usize);
+    f.render_widget(
+        Paragraph::new(shown).style(theme::muted()),
+        Rect::new(inner.x, y, free, 1),
+    );
+}
+
 fn draw_button_flow(
     f: &mut Frame,
     app: &mut App,
@@ -1616,41 +1681,29 @@ fn draw_button_flow(
     y_limit: u16,
     buttons: &[(Btn, String, bool, bool)],
 ) {
-    let mut x = if button_rows_needed(inner.width, buttons) <= 1 {
-        inner.x + inner.width.saturating_sub(buttons_row_width(buttons))
-    } else {
-        inner.x
-    };
-    let mut y = y_start;
-    for (btn, label, focused, disabled) in buttons {
+    let groups = button_row_groups(inner.width, buttons);
+    for (row_idx, (a, b)) in groups.iter().enumerate() {
+        let y = y_start + row_idx as u16;
         if y >= y_limit {
             break;
         }
-        let need_w = UnicodeWidthStr::width(label.as_str()) as u16;
-        if x > inner.x && x + need_w > inner.x + inner.width {
-            x = inner.x;
-            y += 1;
-            if y >= y_limit {
-                break;
-            }
+        let row = &buttons[*a..*b];
+        let row_w = buttons_row_width(row);
+        let mut x = inner.x + inner.width.saturating_sub(row_w);
+        for (btn, label, focused, disabled) in row {
+            let next_x = draw_button(
+                f,
+                app,
+                x,
+                y,
+                inner.x + inner.width,
+                label,
+                *btn,
+                *focused,
+                *disabled,
+            );
+            x = next_x;
         }
-        let next_x = draw_button(
-            f,
-            app,
-            x,
-            y,
-            inner.x + inner.width,
-            label,
-            *btn,
-            *focused,
-            *disabled,
-        );
-        if next_x > inner.x + inner.width && next_x == x {
-            x = inner.x;
-            y += 1;
-            continue;
-        }
-        x = next_x;
     }
 }
 
@@ -2030,7 +2083,7 @@ fn draw_bottom_bar(f: &mut Frame, app: &mut App, area: Rect) {
         app.hits.push((rect, HitAction::Button(Btn::Help)));
         hint_w = hint_w.saturating_sub(help_w + 1);
     }
-    if hint_w == 0 {
+    if hint_w == 0 || !app.effective().show_key_hints {
         return;
     }
     let base = tr(
@@ -2493,7 +2546,7 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
             .push((full_area, HitAction::Button(Btn::HelpClose)));
         return;
     }
-    let content_h = inner.height.saturating_sub(1);
+    let content_h = inner.height.saturating_sub(2);
     let sw_h = if content_h >= 10 { 4 } else { 3 }.min(content_h);
     let help_h = content_h.saturating_sub(sw_h);
     let sw_area = Rect::new(inner.x, inner.y, inner.width, sw_h);
@@ -2588,8 +2641,28 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
     }
 
     let y = inner.y + inner.height.saturating_sub(1);
+    let close_w = UnicodeWidthStr::width(tr(app, "关闭", "Close")) as u16;
     let mut occupied_from = inner.x;
-    if max_scroll > 0 {
+    if app.effective().show_key_hints {
+        let hint = if max_scroll > 0 {
+            format!(
+                "↑/↓ {} / {} · {}",
+                scroll.min(max_scroll) + 1,
+                max_scroll + 1,
+                tr(app, "Esc 关闭", "Esc close")
+            )
+        } else {
+            tr(app, "Esc 关闭", "Esc close").to_string()
+        };
+        let avail = inner.width.saturating_sub(close_w + 2);
+        if avail >= 12 {
+            f.render_widget(
+                Paragraph::new(truncate_width(&hint, avail as usize)).style(theme::muted()),
+                Rect::new(inner.x, y, avail, 1),
+            );
+            occupied_from = inner.x + avail + 1;
+        }
+    } else if max_scroll > 0 {
         let hint = format!("↑/↓ {} / {}", scroll.min(max_scroll) + 1, max_scroll + 1);
         let w = UnicodeWidthStr::width(hint.as_str()) as u16;
         if w > 0 && w < inner.width {
@@ -2600,7 +2673,6 @@ fn draw_help_modal(f: &mut Frame, app: &mut App, full_area: Rect, scroll: u16) {
             occupied_from = inner.x + w + 1;
         }
     }
-    let close_w = UnicodeWidthStr::width(tr(app, "关闭", "Close")) as u16;
     let close_x = (inner.x + inner.width).saturating_sub(close_w);
     if close_x > occupied_from || max_scroll == 0 {
         draw_button_flow(
@@ -2628,20 +2700,12 @@ fn draw_delete_modal(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize
         .map(|s| s.display_name())
         .unwrap_or_default();
     let shown_name = truncate_width(&name, 40);
-    let heading = if app.lang == "zh-CN" {
+    let message = if app.lang == "zh-CN" {
         format!("删除「{shown_name}」？")
     } else {
         format!("Delete \"{shown_name}\"?")
     };
-    let message = format!(
-        "{heading}\n\n{}",
-        tr(
-            app,
-            "删除后无法恢复。y 确认，n/Esc 取消。",
-            "This cannot be undone. y confirms, n/Esc cancels."
-        )
-    );
-    let rows = wrapped_line_count(&message, 50) + 3;
+    let rows = wrapped_line_count(&message, 50) + 4;
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(tr(app, "删除确认", "Delete"), area);
@@ -2649,34 +2713,37 @@ fn draw_delete_modal(f: &mut Frame, app: &mut App, full_area: Rect, focus: usize
     if inner.height == 0 || inner.width == 0 {
         return;
     }
-    let msg_h = inner.height.saturating_sub(1);
+    let buttons = [
+        (
+            Btn::DeleteCancel,
+            tr(app, "取消", "Cancel").to_string(),
+            focus == 0,
+            false,
+        ),
+        (
+            Btn::DeleteConfirm,
+            tr(app, "删除", "Delete").to_string(),
+            focus == 1,
+            false,
+        ),
+    ];
+    let del_btn_rows = button_rows_needed(inner.width, &buttons);
+    let msg_h = inner.height.saturating_sub(del_btn_rows + 1);
     if msg_h > 0 {
         f.render_widget(
             Paragraph::new(wrapped_text(&message, inner.width as usize)),
             Rect::new(inner.x, inner.y, inner.width, msg_h),
         );
     }
-    let y = inner.y + inner.height - 1;
-    draw_button_flow(
+    let y = inner.y + inner.height.saturating_sub(del_btn_rows);
+    draw_button_flow(f, app, inner, y, inner.y + inner.height, &buttons);
+    draw_modal_key_hint(
         f,
         app,
         inner,
         y,
-        inner.y + inner.height,
-        &[
-            (
-                Btn::DeleteCancel,
-                tr(app, "取消", "Cancel").to_string(),
-                focus == 0,
-                false,
-            ),
-            (
-                Btn::DeleteConfirm,
-                tr(app, "删除", "Delete").to_string(),
-                focus == 1,
-                false,
-            ),
-        ],
+        buttons_row_width(&buttons),
+        tr(app, "y/Enter 确认 · n/Esc 取消", "y/Enter confirm · n/Esc cancel"),
     );
 }
 
@@ -2720,7 +2787,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let est_cmd_lines = wrap_command(&form.command, est_text_w).len().max(1) as u16;
     let content_lines = 5 + est_cmd_lines;
     let btn_rows_est = button_rows_needed(est_inner_w as u16, &buttons);
-    let rows = content_lines + status_h + btn_rows_est + 2;
+    let rows = content_lines + status_h + btn_rows_est + 3;
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, rows, full_area);
     f.render_widget(Clear, area);
     let title = if form.id.is_some() {
@@ -2734,7 +2801,7 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         return;
     }
     let btn_rows = button_rows_needed(inner.width, &buttons);
-    let field_rows = inner.height.saturating_sub(btn_rows + status_h).max(1);
+    let field_rows = inner.height.saturating_sub(btn_rows + status_h + 1).max(1);
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut field_y: Vec<(usize, u16)> = Vec::new();
     let icons = icons();
@@ -2892,13 +2959,21 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     }
     let btn_y = inner.y + inner.height.saturating_sub(btn_rows);
     if let Some(error) = &form.error {
-        let y = btn_y.saturating_sub(1).max(inner.y);
+        let y = btn_y.saturating_sub(2).max(inner.y);
         f.render_widget(
             Paragraph::new(truncate_width(error, inner.width as usize)).style(theme::error()),
             Rect::new(inner.x, y, inner.width, 1),
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    draw_modal_key_hint(
+        f,
+        app,
+        inner,
+        btn_y + btn_rows.saturating_sub(1),
+        last_button_row_width(inner.width, &buttons),
+        tr(app, "Ctrl+S 保存 · Esc 取消", "Ctrl+S save · Esc cancel"),
+    );
 }
 
 fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
@@ -2912,6 +2987,7 @@ fn settings_visible_items(state: &SettingsState) -> Vec<usize> {
         ratio_field,
         S_LANGUAGE,
         S_CONFIRM,
+        S_HINTS,
         S_BTN_SAVE,
         S_BTN_RESET,
         S_BTN_CANCEL,
@@ -2966,6 +3042,7 @@ fn settings_toggle_focus(state: &mut SettingsState) {
             .to_string();
         }
         S_CONFIRM => state.confirm_delete = !state.confirm_delete,
+        S_HINTS => state.show_key_hints = !state.show_key_hints,
         _ => {}
     }
 }
@@ -3006,6 +3083,11 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         tr(app, "删除前确认", "Confirm deletes").to_string(),
         on_off(state.confirm_delete).to_string(),
     ));
+    fields.push((
+        S_HINTS,
+        tr(app, "显示快捷键提示", "Show key hints").to_string(),
+        on_off(state.show_key_hints).to_string(),
+    ));
 
     let buttons = [
         (
@@ -3038,7 +3120,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         .map(|sel| sel.options.len() as u16 + 2)
         .unwrap_or(0);
     let desired_rows =
-        fields.len() as u16 + 2 + 6 + btn_rows + open_extra + u16::from(state.error.is_some());
+        fields.len() as u16 + 2 + 3 + btn_rows + open_extra + u16::from(state.error.is_some());
     let area = centered_rect_rows(MODAL_WIDTH_PERCENT, desired_rows, full_area);
     f.render_widget(Clear, area);
     let (block, inner) = modal_block(tr(app, "设置", "Settings"), area);
@@ -3088,7 +3170,8 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             ),
         ];
         field_rows.push((idx, lines.len() as u16));
-        let is_select = idx == S_LAYOUT || idx == S_LANGUAGE || idx == S_CONFIRM;
+        let is_select =
+            idx == S_LAYOUT || idx == S_LANGUAGE || idx == S_CONFIRM || idx == S_HINTS;
         if is_select {
             spans.push(Span::styled(" ".repeat(value_w), theme::text()));
             select_rows.push((idx, lines.len() as u16, shown));
@@ -3158,6 +3241,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
     }
     draw_button_flow(f, app, inner, btn_y, inner.y + inner.height, &buttons);
+    draw_modal_key_hint(
+        f,
+        app,
+        inner,
+        btn_y + btn_rows.saturating_sub(1),
+        last_button_row_width(inner.width, &buttons),
+        tr(app, "Ctrl+S 保存 · Ctrl+R 重置 · Esc 取消", "Ctrl+S save · Ctrl+R reset · Esc cancel"),
+    );
     if let (Some(sel), Some(anchor)) = (app.select.clone(), open_select_rect) {
         draw_select_dropdown(f, app, anchor, &sel);
     }
@@ -3415,6 +3506,7 @@ mod tests {
         assert_eq!(state.overlay_ratio, "0.70");
         assert_eq!(state.language, "auto");
         assert!(state.confirm_delete);
+        assert!(state.show_key_hints);
         assert!(state.reset_pending);
     }
 
@@ -3569,6 +3661,7 @@ mod tests {
                 overlay_ratio: Some(0.5),
                 language: Some("en-US".into()),
                 confirm_delete: Some(false),
+                show_key_hints: Some(true),
             },
         )
         .unwrap();
@@ -3781,4 +3874,90 @@ mod tests {
             _ => panic!("expected form modal"),
         }
     }
+    #[test]
+    fn show_key_hints_toggle_hides_bottom_hint_and_hover() {
+        let mut app = test_app();
+        let text = render_text(&mut app, 100, 30);
+        let prefix = "↑↓ 选择";
+        assert!(text.contains(prefix), "text: {text}");
+        app.open_settings();
+        let mut state = match app.modal.clone().unwrap() {
+            Modal::Settings(s) => s,
+            _ => unreachable!(),
+        };
+        state.focus = S_HINTS;
+        app.modal = handle_settings_key(&mut app, state, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if let Some(Modal::Settings(st)) = &mut app.modal {
+            st.show_key_hints = false;
+        }
+        app.modal = None;
+        app.settings.effective.show_key_hints = false;
+        let text = render_text(&mut app, 100, 30);
+        assert!(!text.contains(prefix), "text: {text}");
+        assert!(
+            app.hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, HitAction::Button(Btn::Help))),
+            "help icon should stay"
+        );
+    }
+
+    #[test]
+    fn modals_keep_a_blank_row_above_buttons() {
+        for (name, modal) in [
+            ("delete", Modal::DeleteConfirm { focus: 0 }),
+            ("form", Modal::Form(FormState::new())),
+        ] {
+            let mut app = test_app();
+            app.modal = Some(modal);
+            let text = render_text(&mut app, 100, 34);
+            let lines: Vec<&str> = text.lines().collect();
+            let btn_idx = lines
+                .iter()
+                .rposition(|l| (l.contains("取消") && l.contains("保存")) || l.contains("取消 删除"))
+                .unwrap_or_else(|| panic!("{name}: button row missing\n{text}"));
+            let gap = lines[btn_idx - 1];
+            let inner: String = gap
+                .trim()
+                .trim_matches(|c| c == '│' || c == '╭' || c == '╮')
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            assert!(inner.is_empty(), "{name}: row above buttons must be blank:\n{text}");
+        }
+        let mut app = test_app();
+        app.open_settings();
+        let text = render_text(&mut app, 100, 34);
+        let lines: Vec<&str> = text.lines().collect();
+        let btn_idx = lines
+            .iter()
+            .rposition(|l| l.contains("取消") && l.contains("保存"))
+            .expect("settings button row");
+        let gap: String = lines[btn_idx - 1]
+            .trim()
+            .trim_matches(|c| c == '│' || c == '╭' || c == '╮')
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(gap.is_empty(), "settings: row above buttons must be blank:\n{text}");
+    }
+
+    #[test]
+    fn modal_buttons_sit_right_aligned_with_hint_left() {
+        let mut app = test_app();
+        app.modal = Some(Modal::DeleteConfirm { focus: 0 });
+        let text = render_text(&mut app, 100, 30);
+        let lines: Vec<&str> = text.lines().collect();
+        let btn_line = lines
+            .iter()
+            .rposition(|l| l.contains("取消") || l.contains("Cancel"))
+            .expect("button row");
+        let row = lines[btn_line];
+        assert!(row.contains("y/Enter 确认"), "row: {row}");
+        let hint_x = row.find("y/Enter").unwrap();
+        let cancel_x = row.find(if row.contains("取消") { "取消" } else { "Cancel" }).unwrap();
+        assert!(hint_x < cancel_x, "hint must sit left of buttons: {row}");
+        assert!(!text.contains("无法恢复"), "text: {text}");
+    }
+
 }

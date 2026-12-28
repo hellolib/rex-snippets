@@ -80,6 +80,7 @@ require("rex-snippets").setup{
   panel_ratio = 0.30,        -- 侧边栏宽度占比（panel_layout = "sidecar" 时生效）
   overlay_ratio = 0.70,      -- 浮层宽高占窗口比例（panel_layout = "overlay" 时生效）
   language = "auto",      -- "auto"、"zh-CN" 或 "en-US"
+  show_key_hints = true,  -- false：隐藏底栏与弹窗的快捷键提示
 }
 ```
 

@@ -307,6 +307,7 @@ local function settings_file_patch()
     "overlay_ratio",
     "language",
     "confirm_delete",
+    "show_key_hints",
   }) do
     if data[field] ~= nil then
       patch[field] = data[field]
@@ -323,6 +324,7 @@ local function setup_patch(opts)
     "overlay_ratio",
     "language",
     "confirm_delete",
+    "show_key_hints",
   }) do
     if opts[field] ~= nil then
       patch[field] = opts[field]

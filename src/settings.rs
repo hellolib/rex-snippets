@@ -19,6 +19,7 @@ pub struct SetupPatch {
     pub overlay_ratio: Option<f64>,
     pub language: Option<String>,
     pub confirm_delete: Option<bool>,
+    pub show_key_hints: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +29,7 @@ pub struct EffectiveSettings {
     pub overlay_ratio: f64,
     pub language: String,
     pub confirm_delete: bool,
+    pub show_key_hints: bool,
 }
 
 impl Default for EffectiveSettings {
@@ -38,6 +40,7 @@ impl Default for EffectiveSettings {
             overlay_ratio: 0.70,
             language: "auto".to_string(),
             confirm_delete: true,
+            show_key_hints: true,
         }
     }
 }
@@ -60,6 +63,9 @@ impl EffectiveSettings {
         if let Some(v) = setup.confirm_delete {
             out.confirm_delete = v;
         }
+        if let Some(v) = setup.show_key_hints {
+            out.show_key_hints = v;
+        }
         // File settings win over setup{}.
         if let Some(v) = &file.panel_layout {
             out.panel_layout = normalize_layout(v);
@@ -75,6 +81,9 @@ impl EffectiveSettings {
         }
         if let Some(v) = file.confirm_delete {
             out.confirm_delete = v;
+        }
+        if let Some(v) = file.show_key_hints {
+            out.show_key_hints = v;
         }
         out
     }
@@ -133,6 +142,7 @@ pub fn save_effective(paths: &Paths, eff: &EffectiveSettings) -> Result<(), Stri
     file.overlay_ratio = Some(eff.overlay_ratio);
     file.language = Some(eff.language.clone());
     file.confirm_delete = Some(eff.confirm_delete);
+    file.show_key_hints = Some(eff.show_key_hints);
     storage::save_settings(paths, &file)
 }
 
