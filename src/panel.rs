@@ -194,6 +194,8 @@ enum HitAction {
     SelectOption(usize),
     /// Form or settings field click; the index is stored in `usize::MAX - idx`.
     Field(usize),
+    /// Click on the trailing clear glyph of a form or settings input.
+    ClearField(usize),
     OpenRepo,
 }
 
@@ -246,13 +248,18 @@ impl FormState {
         }
     }
 
-    fn field_mut(&mut self) -> &mut String {
-        match self.focus {
-            F_NAME => &mut self.name,
-            F_COMMAND => &mut self.command,
-            F_TAGS => &mut self.tags,
-            _ => &mut self.description,
+    fn field_at_mut(&mut self, idx: usize) -> Option<&mut String> {
+        match idx {
+            F_NAME => Some(&mut self.name),
+            F_COMMAND => Some(&mut self.command),
+            F_TAGS => Some(&mut self.tags),
+            F_DESC => Some(&mut self.description),
+            _ => None,
         }
+    }
+
+    fn field_mut(&mut self) -> &mut String {
+        self.field_at_mut(self.focus).expect("form field")
     }
 
     fn validate(&self) -> Result<(String, String, String), String> {
@@ -1327,6 +1334,27 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                             other => Some(other),
                         }
                     }
+                    HitAction::ClearField(idx) => match modal {
+                        Modal::Form(mut form) => {
+                            if idx < FORM_FIELDS {
+                                form.focus = idx;
+                                if let Some(field) = form.field_at_mut(idx) {
+                                    field.clear();
+                                }
+                                form.error = None;
+                            }
+                            Some(Modal::Form(form))
+                        }
+                        Modal::Settings(mut state) => {
+                            state.focus = idx;
+                            if let Some(field) = settings_text_mut(&mut state) {
+                                field.clear();
+                            }
+                            state.error = None;
+                            Some(Modal::Settings(state))
+                        }
+                        other => Some(other),
+                    },
                     _ => Some(modal),
                 };
                 return;
@@ -1348,6 +1376,7 @@ fn handle_mouse(app: &mut App, kind: MouseEventKind, col: u16, row: u16) {
                 HitAction::SelectField(_)
                 | HitAction::SelectOption(_)
                 | HitAction::Field(_)
+                | HitAction::ClearField(_)
                 | HitAction::OpenRepo => {}
                 HitAction::Button(btn) => match btn {
                     Btn::New => app.open_form_new(),
@@ -1393,6 +1422,31 @@ fn truncate_width(s: &str, max: usize) -> String {
         width += w;
     }
     out.push('…');
+    out
+}
+
+/// Keep the tail of `s` visible within `max` columns, prefixing `…` when cut.
+fn tail_truncate(s: &str, max: usize) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(s) <= max {
+        return s.to_string();
+    }
+    let target = max.saturating_sub(1);
+    let mut tail: Vec<char> = Vec::new();
+    let mut width = 0usize;
+    for ch in s.chars().rev() {
+        let w = UnicodeWidthStr::width(ch.to_string().as_str());
+        if width + w > target {
+            break;
+        }
+        tail.push(ch);
+        width += w;
+    }
+    tail.reverse();
+    let mut out = String::from("…");
+    out.extend(tail);
     out
 }
 
@@ -2397,17 +2451,26 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
 /* Drawing: modals                                                     */
 /* ------------------------------------------------------------------ */
 
+/// Spans for an input box: `[ text▏ × ]`. The cursor cell is reserved while
+/// focused so the closing bracket stays put while the cursor blinks. Long
+/// values keep their tail visible behind a leading ellipsis, and a non-empty
+/// value gets a trailing clear glyph. Returns the spans plus the column offset
+/// of that glyph relative to the box start.
 fn input_spans(
     value: &str,
     max_w: usize,
     focused: bool,
     cursor_visible: bool,
-) -> Vec<Span<'static>> {
-    // Same shape as rex-ssh: `[ text ▏ ]`. The cursor cell is reserved while
-    // focused so the closing bracket stays put while the cursor blinks.
+) -> (Vec<Span<'static>>, Option<usize>) {
     let reserve_cursor = focused && max_w > 4;
-    let text_max = max_w.saturating_sub(4 + usize::from(reserve_cursor));
-    let shown = truncate_width(value, text_max);
+    let clear_w = if focused && !value.is_empty() && max_w >= 10 {
+        2
+    } else {
+        0
+    };
+    let text_max = max_w.saturating_sub(4 + usize::from(reserve_cursor) + clear_w);
+    let shown = tail_truncate(value, text_max);
+    let shown_w = UnicodeWidthStr::width(shown.as_str());
     let mut spans = vec![Span::styled("[ ", theme::border())];
     spans.push(Span::styled(shown, theme::text()));
     if reserve_cursor {
@@ -2418,8 +2481,18 @@ fn input_spans(
         };
         spans.push(Span::styled(cursor, theme::accent()));
     }
+    let clear_offset = if clear_w > 0 {
+        let off = 2 + shown_w + usize::from(reserve_cursor) + 1;
+        spans.push(Span::styled(
+            format!(" {}", icons().get(Icon::Close)),
+            theme::secondary(),
+        ));
+        Some(off)
+    } else {
+        None
+    };
     spans.push(Span::styled(" ]", theme::border()));
-    spans
+    (spans, clear_offset)
 }
 
 fn draw_select_box(
@@ -2825,22 +2898,27 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         spans
     };
     let width = inner.width as usize;
-    let field_line = |name: &str,
-                      value: &str,
-                      focused: bool,
-                      required: bool,
-                      hint: Option<&str>|
-     -> Line<'static> {
+    let mut clear_hits: Vec<(usize, u16, usize)> = Vec::new();
+    let cursor_visible = app.search_cursor_visible;
+    let mut push_field = |lines: &mut Vec<Line<'static>>,
+                          field_y: &mut Vec<(usize, u16)>,
+                          clear_hits: &mut Vec<(usize, u16, usize)>,
+                          idx: usize,
+                          name: &str,
+                          value: &str,
+                          focused: bool,
+                          required: bool,
+                          hint: Option<&str>| {
+        let row = lines.len() as u16;
         let mut spans = label(name, focused, required);
         spans.push(Span::styled("  ", theme::text()));
         let hint_w = hint.map(|h| UnicodeWidthStr::width(h) + 2).unwrap_or(0);
         let avail = width.saturating_sub(input_x + hint_w).max(4);
-        spans.extend(input_spans(
-            value,
-            avail,
-            focused,
-            app.search_cursor_visible,
-        ));
+        let (box_spans, clear_off) = input_spans(value, avail, focused, cursor_visible);
+        if let Some(off) = clear_off {
+            clear_hits.push((idx, row, input_x + off));
+        }
+        spans.extend(box_spans);
         if let Some(h) = hint {
             let used = input_x + spans_width(&spans);
             let target = width.saturating_sub(UnicodeWidthStr::width(h) + 2);
@@ -2849,17 +2927,21 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             }
             spans.push(Span::styled(h.to_string(), theme::muted()));
         }
-        Line::from(spans)
+        field_y.push((idx, row));
+        lines.push(Line::from(spans));
     };
 
-    field_y.push((F_NAME, lines.len() as u16));
-    lines.push(field_line(
+    push_field(
+        &mut lines,
+        &mut field_y,
+        &mut clear_hits,
+        F_NAME,
         name_label,
         &form.name,
         form.focus == F_NAME,
         false,
         None,
-    ));
+    );
 
     // Command: rounded multiline box starts on the second row (its top border
     // has no label); the label sits one row lower, beside the first content
@@ -2868,7 +2950,10 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     let box_w = width.saturating_sub(input_x).max(6);
     let inner_text_w = box_w.saturating_sub(4).max(4);
     let reserve_cursor = usize::from(cmd_focused);
-    let cmd_avail = inner_text_w.saturating_sub(reserve_cursor).max(1);
+    let cmd_clear = cmd_focused && !form.command.is_empty() && inner_text_w >= 12;
+    let cmd_avail = inner_text_w
+        .saturating_sub(reserve_cursor + usize::from(cmd_clear) * 2)
+        .max(1);
     let cmd_wrapped = wrap_command(&form.command, cmd_avail);
     let cmd_line_count = cmd_wrapped.len();
     let mut cmd_rows: Vec<u16> = Vec::new();
@@ -2898,6 +2983,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
             ));
             used += 1;
         }
+        if cmd_clear && i + 1 == cmd_line_count {
+            clear_hits.push((F_COMMAND, lines.len() as u16, input_x + 2 + used + 1));
+            spans.push(Span::styled(
+                format!(" {}", icons.get(Icon::Close)),
+                theme::secondary(),
+            ));
+            used += 2;
+        }
         if used < inner_text_w {
             spans.push(Span::styled(" ".repeat(inner_text_w - used), theme::text()));
         }
@@ -2916,22 +3009,28 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
     } else {
         None
     };
-    field_y.push((F_TAGS, lines.len() as u16));
-    lines.push(field_line(
+    push_field(
+        &mut lines,
+        &mut field_y,
+        &mut clear_hits,
+        F_TAGS,
         tags_label,
         &form.tags,
         form.focus == F_TAGS,
         false,
         tags_hint,
-    ));
-    field_y.push((F_DESC, lines.len() as u16));
-    lines.push(field_line(
+    );
+    push_field(
+        &mut lines,
+        &mut field_y,
+        &mut clear_hits,
+        F_DESC,
         desc_label,
         &form.description,
         form.focus == F_DESC,
         false,
         None,
-    ));
+    );
 
     let shown = lines
         .into_iter()
@@ -2941,6 +3040,14 @@ fn draw_form_modal(f: &mut Frame, app: &mut App, full_area: Rect, form: &FormSta
         Paragraph::new(Text::from(shown)),
         Rect::new(inner.x, inner.y, inner.width, field_rows),
     );
+    for (idx, row, off) in &clear_hits {
+        if *row < field_rows && *off + 1 < inner.width as usize {
+            app.hits.push((
+                Rect::new(inner.x + *off as u16, inner.y + *row, 2, 1),
+                HitAction::ClearField(*idx),
+            ));
+        }
+    }
     for (idx, row) in &field_y {
         if *row < field_rows {
             app.hits.push((
@@ -3139,6 +3246,7 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut field_rows: Vec<(usize, u16)> = Vec::new();
     let mut select_rows: Vec<(usize, u16, String)> = Vec::new();
+    let mut settings_clear_hits: Vec<(usize, u16, usize)> = Vec::new();
     let icons = icons();
     for (idx, display_name, shown) in fields {
         if idx == S_LAYOUT {
@@ -3176,7 +3284,11 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
             spans.push(Span::styled(" ".repeat(value_w), theme::text()));
             select_rows.push((idx, lines.len() as u16, shown));
         } else {
-            let box_spans = input_spans(&shown, value_w, focused, app.search_cursor_visible);
+            let (box_spans, clear_off) =
+                input_spans(&shown, value_w, focused, app.search_cursor_visible);
+            if let Some(off) = clear_off {
+                settings_clear_hits.push((idx, lines.len() as u16, 3 + name_w + off));
+            }
             let used = spans_width(&box_spans);
             spans.extend(box_spans);
             if used < value_w {
@@ -3222,6 +3334,14 @@ fn draw_settings_modal(f: &mut Frame, app: &mut App, full_area: Rect, state: &Se
         );
         if open {
             open_select_rect = Some(rect);
+        }
+    }
+    for (idx, row, off) in &settings_clear_hits {
+        if *row < fields_h && *off + 1 < inner.width as usize {
+            app.hits.push((
+                Rect::new(inner.x + *off as u16, inner.y + *row, 2, 1),
+                HitAction::ClearField(*idx),
+            ));
         }
     }
     for (idx, row) in &field_rows {
@@ -3495,6 +3615,60 @@ mod tests {
     fn truncate_and_pad_respect_display_width() {
         assert_eq!(truncate_width("abcdef", 4), "abc…");
         assert_eq!(pad_display("ab", 4), "ab  ");
+        assert_eq!(tail_truncate("abcdef", 4), "…def");
+        assert_eq!(tail_truncate("abc", 4), "abc");
+    }
+
+    #[test]
+    fn input_box_shows_tail_and_clear_glyph() {
+        // Focused: tail kept behind an ellipsis and a trailing clear glyph.
+        let (spans, clear) = input_spans("0123456789abcdef", 12, true, true);
+        let text: String = spans.iter().map(|s| s.content.to_string()).collect();
+        assert!(text.starts_with("[ …"), "tail kept: {text}");
+        assert!(text.contains("cdef"), "tail kept: {text}");
+        assert!(text.ends_with("× ]"), "clear glyph: {text}");
+        assert!(clear.is_some());
+        // Unfocused: no clear glyph.
+        let (spans, clear) = input_spans("0123456789abcdef", 12, false, true);
+        let text: String = spans.iter().map(|s| s.content.to_string()).collect();
+        assert!(!text.contains('×'), "no clear when unfocused: {text}");
+        assert!(clear.is_none());
+        // Empty focused: no clear glyph either.
+        let (spans, clear) = input_spans("", 12, true, true);
+        let text: String = spans.iter().map(|s| s.content.to_string()).collect();
+        assert!(!text.contains('×'), "empty field has no clear: {text}");
+        assert!(clear.is_none());
+    }
+
+    #[test]
+    fn clicking_clear_glyph_empties_the_field() {
+        let mut app = test_app();
+        let mut form = FormState::new();
+        form.name = "demo".into();
+        form.tags = "keep".into();
+        form.focus = F_NAME;
+        app.modal = Some(Modal::Form(form));
+        let _ = render_text(&mut app, 80, 24);
+        let hit = app
+            .hits
+            .iter()
+            .find(|(_, action)| matches!(action, HitAction::ClearField(F_NAME)))
+            .cloned()
+            .expect("clear hit for name");
+        handle_mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            hit.0.x,
+            hit.0.y,
+        );
+        match &app.modal {
+            Some(Modal::Form(f)) => {
+                assert!(f.name.is_empty());
+                assert_eq!(f.tags, "keep");
+                assert_eq!(f.focus, F_NAME);
+            }
+            _ => panic!("form missing"),
+        }
     }
 
     #[test]
