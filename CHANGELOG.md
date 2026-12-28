@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
 
 - Inline status lines (form validation errors, settings errors, ssh group input
   errors, test results) keep one blank row above and below, and every dialog
